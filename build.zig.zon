@@ -5,7 +5,8 @@
     .minimum_zig_version = "0.17.1",
     .dependencies = .{
         .lagomath = .{
-            .path = "../lagomath",
+            .url = "git+https://github.com/Computer-Aided-Validation-Laboratory/lagomath.git#v2026.12.1",
+            .hash = "lagomath-2026.12.1-pAJCPFtOaABlshbK6y1hAGvDxvi0FFRmCv3k_WSVDNMh",
         },
     },
     .paths = .{
