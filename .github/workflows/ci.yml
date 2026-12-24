@@ -1,0 +1,45 @@
+name: CI
+
+on:
+  pull_request:
+    branches:
+      - main
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  format:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.1
+      - run: zig fmt --check .
+
+  unit-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.1
+      - run: zig build test -Doptimize=Debug -Dprecision=f64 -Dsimd=on
+      - run: zig build test -Doptimize=ReleaseFast -Dprecision=f64 -Dsimd=on
+
+  consumer-integration:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: integration/consumer
+    steps:
+      - uses: actions/checkout@v4
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.1
+      - run: zig build run -Doptimize=Debug
+      - run: zig build run -Doptimize=ReleaseFast

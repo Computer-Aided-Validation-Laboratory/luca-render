@@ -1,0 +1,16 @@
+.{
+    .name = .luca_consumer,
+    .version = "0.0.0",
+    .fingerprint = 0x68552a5d49d7fc91,
+    .minimum_zig_version = "0.17.1",
+    .dependencies = .{
+        .luca = .{
+            .path = "../..",
+        },
+    },
+    .paths = .{
+        "build.zig",
+        "build.zig.zon",
+        "src",
+    },
+}

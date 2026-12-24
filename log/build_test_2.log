@@ -1,0 +1,141 @@
+test
++- run test 170 pass, 31 skip, 5 fail, 1 crash (207 total)
+error: 'cameraprojops_common.test.camera preparation propagates polynomial inverse errors without leaking' terminated with signal ABRT with stderr:
+       thread 3430978 panic: reached unreachable code
+       /home/lloydf/zig/zig-x86_64-linux-0.17.1/lib/std/debug.zig:442:14: 0x1084ea9 in assert (std.zig)
+           if (!ok) unreachable; // assertion failure
+                    ^
+       /home/lloydf/lagomath/src/ndarraytype.zig:55:36: 0x12c527b in initFlat (lagomath.zig)
+                   for (dims) |dim| assert(dim > 0);
+                                          ^
+       /home/lloydf/luca-render/src/cameratypes.zig:178:64: 0x1565365 in init (luca.zig)
+                           break :blk try lagomath.NDArray(F).initFlat(
+                                                                      ^
+       /home/lloydf/luca-render/src/cameraprojops_common.zig:515:57: 0x15669e1 in test.camera preparation propagates polynomial inverse errors without leaking (luca.zig)
+               cameratypes.CameraPreparedType(camera_impl).init(std.testing.allocator, input),
+                                                               ^
+       /home/lloydf/zig/zig-x86_64-linux-0.17.1/lib/compiler/test_runner.zig:143:68: 0x1240785 in mainServer (test_runner.zig)
+                       const status: TestResults.Status = if (test_fn.func()) |v| s: {
+                                                                          ^
+       /home/lloydf/zig/zig-x86_64-linux-0.17.1/lib/compiler/test_runner.zig:72:26: 0x12415ed in main (test_runner.zig)
+               return mainServer(init) catch |err| panic("internal test runner failure: {t}", .{err});
+                                ^
+       /home/lloydf/zig/zig-x86_64-linux-0.17.1/lib/std/start.zig:789:88: 0x123dddf in callMain (std.zig)
+           if (fn_info.param_types[0].? == std.process.Init.Minimal) return wrapMain(root.main(.{
+                                                                                              ^
+       /home/lloydf/zig/zig-x86_64-linux-0.17.1/lib/std/start.zig:248:5: 0x123d7c1 in _start (std.zig)
+           asm volatile (switch (native_arch) {
+           ^
+error: 'meshio.test.loadMultiSimData twoelems' failed:
+       /home/lloydf/zig/zig-x86_64-linux-0.17.1/lib/std/Io/Threaded.zig:5086:35: 0x11f651c in dirOpenFilePosix (std.zig)
+                               .NOENT => return error.FileNotFound,
+                                         ^
+       /home/lloydf/zig/zig-x86_64-linux-0.17.1/lib/std/Io/Dir.zig:581:5: 0x1092140 in openFile (std.zig)
+           return io.vtable.dirOpenFile(io.userdata, dir, sub_path, options);
+           ^
+       /home/lloydf/luca-render/src/csvio.zig:24:16: 0x12c5a11 in readCsvToList (luca.zig)
+           var file = try cwd.openFile(io, path, .{ .mode = .read_only });
+                      ^
+       /home/lloydf/luca-render/src/meshio.zig:179:17: 0x1315158 in loadSimData (luca.zig)
+           var lines = try csvio.readCsvToList(arena_alloc, io, coord_path);
+                       ^
+       /home/lloydf/luca-render/src/meshio.zig:286:30: 0x1319122 in loadMultiSimData (luca.zig)
+               sim_data_slice[ii] = try loadSimData(
+                                    ^
+       /home/lloydf/luca-render/src/meshio.zig:311:23: 0x131a1f4 in test.loadMultiSimData twoelems (luca.zig)
+           const sim_datas = try loadMultiSimData(allocator, io, &dir_paths, .{});
+                             ^
+error: 'uvio.test.Load UVMap from committed tri3 sphere fixture' failed:
+       /home/lloydf/zig/zig-x86_64-linux-0.17.1/lib/std/Io/Threaded.zig:5086:35: 0x11f651c in dirOpenFilePosix (std.zig)
+                               .NOENT => return error.FileNotFound,
+                                         ^
+       /home/lloydf/zig/zig-x86_64-linux-0.17.1/lib/std/Io/Dir.zig:581:5: 0x1092140 in openFile (std.zig)
+           return io.vtable.dirOpenFile(io.userdata, dir, sub_path, options);
+           ^
+       /home/lloydf/luca-render/src/csvio.zig:24:16: 0x12c5a11 in readCsvToList (luca.zig)
+           var file = try cwd.openFile(io, path, .{ .mode = .read_only });
+                      ^
+       /home/lloydf/luca-render/src/csvio.zig:75:17: 0x12e7753 in loadScalarCsv2D (luca.zig)
+           var lines = try readCsvToList(allocator, io, path);
+                       ^
+       /home/lloydf/luca-render/src/uvio.zig:83:20: 0x1311305 in loadUVs (luca.zig)
+           const uv_arr = try csvio.loadScalarCsv2D(outer_alloc, io, path);
+                          ^
+       /home/lloydf/luca-render/src/uvio.zig:97:20: 0x13116ba in loadUVMap (luca.zig)
+           const uv_arr = try loadUVs(outer_alloc, io, path);
+                          ^
+       /home/lloydf/luca-render/src/uvio.zig:113:18: 0x13122d4 in test.Load UVMap from committed tri3 sphere fixture (luca.zig)
+           var uv_map = try loadUVMap(allocator, io, path);
+                        ^
+error: 'uvio.test.Load UVMap from committed tri6 sphere fixture' failed:
+       /home/lloydf/zig/zig-x86_64-linux-0.17.1/lib/std/Io/Threaded.zig:5086:35: 0x11f651c in dirOpenFilePosix (std.zig)
+                               .NOENT => return error.FileNotFound,
+                                         ^
+       /home/lloydf/zig/zig-x86_64-linux-0.17.1/lib/std/Io/Dir.zig:581:5: 0x1092140 in openFile (std.zig)
+           return io.vtable.dirOpenFile(io.userdata, dir, sub_path, options);
+           ^
+       /home/lloydf/luca-render/src/csvio.zig:24:16: 0x12c5a11 in readCsvToList (luca.zig)
+           var file = try cwd.openFile(io, path, .{ .mode = .read_only });
+                      ^
+       /home/lloydf/luca-render/src/csvio.zig:75:17: 0x12e7753 in loadScalarCsv2D (luca.zig)
+           var lines = try readCsvToList(allocator, io, path);
+                       ^
+       /home/lloydf/luca-render/src/uvio.zig:83:20: 0x1311305 in loadUVs (luca.zig)
+           const uv_arr = try csvio.loadScalarCsv2D(outer_alloc, io, path);
+                          ^
+       /home/lloydf/luca-render/src/uvio.zig:97:20: 0x13116ba in loadUVMap (luca.zig)
+           const uv_arr = try loadUVs(outer_alloc, io, path);
+                          ^
+       /home/lloydf/luca-render/src/uvio.zig:136:18: 0x1311fe4 in test.Load UVMap from committed tri6 sphere fixture (luca.zig)
+           var uv_map = try loadUVMap(allocator, io, path);
+                        ^
+error: 'uvio.test.Load UVMap from committed tri3 twoelems fixture' failed:
+       /home/lloydf/zig/zig-x86_64-linux-0.17.1/lib/std/Io/Threaded.zig:5086:35: 0x11f651c in dirOpenFilePosix (std.zig)
+                               .NOENT => return error.FileNotFound,
+                                         ^
+       /home/lloydf/zig/zig-x86_64-linux-0.17.1/lib/std/Io/Dir.zig:581:5: 0x1092140 in openFile (std.zig)
+           return io.vtable.dirOpenFile(io.userdata, dir, sub_path, options);
+           ^
+       /home/lloydf/luca-render/src/csvio.zig:24:16: 0x12c5a11 in readCsvToList (luca.zig)
+           var file = try cwd.openFile(io, path, .{ .mode = .read_only });
+                      ^
+       /home/lloydf/luca-render/src/csvio.zig:75:17: 0x12e7753 in loadScalarCsv2D (luca.zig)
+           var lines = try readCsvToList(allocator, io, path);
+                       ^
+       /home/lloydf/luca-render/src/uvio.zig:83:20: 0x1311305 in loadUVs (luca.zig)
+           const uv_arr = try csvio.loadScalarCsv2D(outer_alloc, io, path);
+                          ^
+       /home/lloydf/luca-render/src/uvio.zig:97:20: 0x13116ba in loadUVMap (luca.zig)
+           const uv_arr = try loadUVs(outer_alloc, io, path);
+                          ^
+       /home/lloydf/luca-render/src/uvio.zig:147:18: 0x1311cf4 in test.Load UVMap from committed tri3 twoelems fixture (luca.zig)
+           var uv_map = try loadUVMap(allocator, io, path);
+                        ^
+error: 'uvio.test.Load UVMap from committed tri6 twoelems fixture' failed:
+       /home/lloydf/zig/zig-x86_64-linux-0.17.1/lib/std/Io/Threaded.zig:5086:35: 0x11f651c in dirOpenFilePosix (std.zig)
+                               .NOENT => return error.FileNotFound,
+                                         ^
+       /home/lloydf/zig/zig-x86_64-linux-0.17.1/lib/std/Io/Dir.zig:581:5: 0x1092140 in openFile (std.zig)
+           return io.vtable.dirOpenFile(io.userdata, dir, sub_path, options);
+           ^
+       /home/lloydf/luca-render/src/csvio.zig:24:16: 0x12c5a11 in readCsvToList (luca.zig)
+           var file = try cwd.openFile(io, path, .{ .mode = .read_only });
+                      ^
+       /home/lloydf/luca-render/src/csvio.zig:75:17: 0x12e7753 in loadScalarCsv2D (luca.zig)
+           var lines = try readCsvToList(allocator, io, path);
+                       ^
+       /home/lloydf/luca-render/src/uvio.zig:83:20: 0x1311305 in loadUVs (luca.zig)
+           const uv_arr = try csvio.loadScalarCsv2D(outer_alloc, io, path);
+                          ^
+       /home/lloydf/luca-render/src/uvio.zig:97:20: 0x13116ba in loadUVMap (luca.zig)
+           const uv_arr = try loadUVs(outer_alloc, io, path);
+                          ^
+       /home/lloydf/luca-render/src/uvio.zig:158:18: 0x1311954 in test.Load UVMap from committed tri6 twoelems fixture (luca.zig)
+           var uv_map = try loadUVMap(allocator, io, path);
+                        ^
+failed command: ./.zig-cache/o/3df25e8adc605f8847a604ce8947d25f/test --cache-dir=./.zig-cache --seed=0xa3eb8d28 --listen=-
+
+Build Summary: 2/4 steps succeeded (1 failed); 170/207 tests passed (31 skipped, 5 failed, 1 crashed)
+test transitive failure
++- run test 170 pass, 31 skip, 5 fail, 1 crash (207 total)
+
