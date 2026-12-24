@@ -1,0 +1,27 @@
+test
++- run test 172 pass, 31 skip, 1 fail (204 total)
+error: 'meshio.test.loadMultiSimData standalone fixtures' failed:
+       /home/lloydf/zig/zig-x86_64-linux-0.17.1/lib/std/Io/Threaded.zig:5086:35: 0x11f651c in dirOpenFilePosix (std.zig)
+                               .NOENT => return error.FileNotFound,
+                                         ^
+       /home/lloydf/zig/zig-x86_64-linux-0.17.1/lib/std/Io/Dir.zig:581:5: 0x1092140 in openFile (std.zig)
+           return io.vtable.dirOpenFile(io.userdata, dir, sub_path, options);
+           ^
+       /home/lloydf/luca-render/src/csvio.zig:24:16: 0x12c5a11 in readCsvToList (luca.zig)
+           var file = try cwd.openFile(io, path, .{ .mode = .read_only });
+                      ^
+       /home/lloydf/luca-render/src/meshio.zig:179:17: 0x13156e8 in loadSimData (luca.zig)
+           var lines = try csvio.readCsvToList(arena_alloc, io, coord_path);
+                       ^
+       /home/lloydf/luca-render/src/meshio.zig:286:30: 0x13196b2 in loadMultiSimData (luca.zig)
+               sim_data_slice[ii] = try loadSimData(
+                                    ^
+       /home/lloydf/luca-render/src/meshio.zig:337:23: 0x131b7e2 in test.loadMultiSimData standalone fixtures (luca.zig)
+           const sim_datas = try loadMultiSimData(allocator, io, &dir_paths, .{});
+                             ^
+failed command: ./.zig-cache/o/f0a9d77155ecbf777e51456b6c69f338/test --cache-dir=./.zig-cache --seed=0x79ac2e61 --listen=-
+
+Build Summary: 2/4 steps succeeded (1 failed); 172/204 tests passed (31 skipped, 1 failed)
+test transitive failure
++- run test 172 pass, 31 skip, 1 fail (204 total)
+

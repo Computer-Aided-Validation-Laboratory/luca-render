@@ -1,0 +1,39 @@
+test
++- run test
+   +- compile test debug native 5 errors
+src/specklegeom.zig:87:28: error: use of undeclared identifier 'vec'
+            const normal = vec.Vec3Ops.cross(F, dx, de);
+                           ^~~
+src/specklegeom.zig:244:17: error: use of undeclared identifier 'geometry'
+    var nodes = geometry.parentNodeCoords(N);
+                ^~~~~~~~
+src/cameramodels_common.zig:740:40: error: struct 'mattype.Mat22Ops' has no member named 'solveChecked'
+        const delta = lagomath.Mat22Ops.solveChecked(
+                      ~~~~~~~~~~~~~~~~~^~~~~~~~~~~~~
+/home/lloydf/lagomath/src/mattype.zig:300:22: note: struct declared here
+pub const Mat22Ops = struct {
+                     ^~~~~~
+referenced by:
+    inv: src/cameramodels_common.zig:82:34
+    test.BrownConrady.forwardInv: src/cameraprojops_common.zig:206:52
+    1 reference(s) hidden; use '-freference-trace=3' to see all references
+src/cameramodels_common.zig:740:40: error: struct 'mattype.Mat22Ops' has no member named 'solveChecked'
+        const delta = lagomath.Mat22Ops.solveChecked(
+                      ~~~~~~~~~~~~~~~~~^~~~~~~~~~~~~
+/home/lloydf/lagomath/src/mattype.zig:300:22: note: struct declared here
+pub const Mat22Ops = struct {
+                     ^~~~~~
+src/cameramodels_common.zig:740:40: error: struct 'mattype.Mat22Ops' has no member named 'solveChecked'
+        const delta = lagomath.Mat22Ops.solveChecked(
+                      ~~~~~~~~~~~~~~~~~^~~~~~~~~~~~~
+/home/lloydf/lagomath/src/mattype.zig:300:22: note: struct declared here
+pub const Mat22Ops = struct {
+                     ^~~~~~
+error: 5 compilation errors
+failed command: /home/lloydf/zig/zig-x86_64-linux-0.17.1/zig test -Odebug --dep build_options --dep lagomath -Mroot=src/luca.zig -Mbuild_options=.zig-cache/o/88538cc4ccca217e105c23b941f2ea07/options.zig -Odebug --dep shared_cases -Mlagomath=../lagomath/src/lagomath.zig -Mshared_cases=../lagomath/tests/cases/data.zig --cache-dir .zig-cache --global-cache-dir /home/lloydf/.cache/zig --build-root . --name test --zig-lib-dir /home/lloydf/zig/zig-x86_64-linux-0.17.1/lib/ --listen=-
+
+Build Summary: 1/4 steps succeeded (1 failed)
+test transitive failure
++- run test transitive failure
+   +- compile test debug native 5 errors
+
