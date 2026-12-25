@@ -47,6 +47,13 @@ pub const MeshType = enum(u8) {
         };
     }
 
+    pub inline fn isCurved(self: MeshType) bool {
+        return switch (self) {
+            .tri6, .quad8, .quad9 => true,
+            .tri3, .tri3opt, .quad4 => false,
+        };
+    }
+
     pub fn fromNodesPerElem(nodes_per_elem: usize) !MeshType {
         return switch (nodes_per_elem) {
             3 => .tri3,
@@ -198,4 +205,13 @@ pub fn gatherElemNodeCoords(
         coords_elem.z[nn] = coords_nodes.z(node_idx);
     }
     return coords_elem;
+}
+
+test "MeshType.isCurved" {
+    try std.testing.expect(!MeshType.tri3.isCurved());
+    try std.testing.expect(!MeshType.tri3opt.isCurved());
+    try std.testing.expect(!MeshType.quad4.isCurved());
+    try std.testing.expect(MeshType.tri6.isCurved());
+    try std.testing.expect(MeshType.quad8.isCurved());
+    try std.testing.expect(MeshType.quad9.isCurved());
 }

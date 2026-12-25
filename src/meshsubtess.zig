@@ -442,6 +442,49 @@ fn interpolateField(
     return out;
 }
 
+fn expandElemField(
+    comptime N: usize,
+    static_alloc: std.mem.Allocator,
+    field: *const fieldtypes.Field,
+    connect: *const meshtypes.Connect,
+    plan: *const SubtessPlan(N),
+) !fieldtypes.Field {
+    const num_frames = field.getTimeN();
+    const num_in_elems = connect.getElemsNum();
+    const num_out_elems = plan.out_connect.getElemsNum();
+    const tris_per_elem = num_out_elems / num_in_elems;
+    const num_comps_u8 = field.getFieldsN();
+    const num_comps: usize = @intCast(num_comps_u8);
+
+    const out = try fieldtypes.Field.initAlloc(
+        static_alloc,
+        num_frames,
+        num_out_elems,
+        num_comps_u8,
+    );
+
+    const src = field.array_mem;
+    const dst = out.array_mem;
+    const src_frame_stride = num_in_elems * num_comps;
+    const dst_frame_stride = num_out_elems * num_comps;
+
+    for (0..num_frames) |tt| {
+        const src_f = src[tt * src_frame_stride .. (tt + 1) * src_frame_stride];
+        const dst_f = dst[tt * dst_frame_stride .. (tt + 1) * dst_frame_stride];
+        for (0..num_in_elems) |ee| {
+            const src_elem = src_f[ee * num_comps .. (ee + 1) * num_comps];
+            for (0..tris_per_elem) |kk| {
+                const out_ee = ee * tris_per_elem + kk;
+                @memcpy(
+                    dst_f[out_ee * num_comps .. (out_ee + 1) * num_comps],
+                    src_elem,
+                );
+            }
+        }
+    }
+    return out;
+}
+
 fn interpolateShaderMono(
     comptime N: usize,
     static_alloc: std.mem.Allocator,
@@ -454,6 +497,11 @@ fn interpolateShaderMono(
             var copy = n;
             copy.field = try interpolateField(N, static_alloc, &n.field, connect, plan);
             break :blk .{ .nodal = copy };
+        },
+        .elem => |e| blk: {
+            var copy = e;
+            copy.field = try expandElemField(N, static_alloc, &e.field, connect, plan);
+            break :blk .{ .elem = copy };
         },
         .tex_u8 => |t| blk: {
             var copy = t;
@@ -495,6 +543,11 @@ fn interpolatePipeSource(
             var copy = n;
             copy.field = try interpolateField(N, static_alloc, &n.field, connect, plan);
             break :blk .{ .nodal = copy };
+        },
+        .elem => |e| blk: {
+            var copy = e;
+            copy.field = try expandElemField(N, static_alloc, &e.field, connect, plan);
+            break :blk .{ .elem = copy };
         },
         .tex_u8 => |t| blk: {
             var copy = t;
