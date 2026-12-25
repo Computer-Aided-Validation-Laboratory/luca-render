@@ -606,3 +606,53 @@ test "evalMonoHit evaluates tex_u8 with sampOneLane / sampScal" {
     // At (u=0.5, v=0.5), bilinear average of (0, 100, 100, 200) = 100 -> 100 / 255.
     try std.testing.expectApproxEqAbs(@as(F, 100.0 / 255.0), val, tol_val);
 }
+
+test "evalMonoHit constant texture invariant across all samplers" {
+    const allocator = std.testing.allocator;
+    const tol_val: F = if (F == f32) 1e-4 else 1e-11;
+
+    var tex = try texturetypes.TexDataFix(F, 1).init(allocator, 8, 8);
+    defer tex.deinit(allocator);
+    @memset(tex.array.slice, 0.42);
+
+    var uvs = try lagomath.NDArray(F).initFlat(allocator, &.{ 1, 2, 3 });
+    defer {
+        allocator.free(uvs.slice);
+        uvs.deinit(allocator);
+    }
+    uvs.set(&.{ 0, 0, 0 }, 0.0);
+    uvs.set(&.{ 0, 0, 1 }, 1.0);
+    uvs.set(&.{ 0, 0, 2 }, 0.0);
+    uvs.set(&.{ 0, 1, 0 }, 0.0);
+    uvs.set(&.{ 0, 1, 1 }, 0.0);
+    uvs.set(&.{ 0, 1, 2 }, 1.0);
+
+    const hit = HitEvalPoint(3){
+        .elem_idx = 0,
+        .weights = .{ 0.2, 0.37, 0.43 },
+        .xi = 0.37,
+        .eta = 0.43,
+    };
+
+    const all_samplers = [_]texturetypes.TexSamp{
+        .nearest,
+        .linear,
+        .cubic_catmull_rom,
+        .cubic_mitchell_netravali,
+        .lanczos3,
+        .cubic_bspline,
+        .quintic_bspline,
+        .lanczos2,
+    };
+    for (all_samplers) |samp_kind| {
+        const shader = shadertypes.ShaderMonoPrepared{
+            .tex_f = .{
+                .elem_uvs = uvs,
+                .tex = tex,
+                .samp_cfg = .{ .sample = samp_kind, .mode = .direct },
+            },
+        };
+        const out = evalMonoHit(3, &shader, hit);
+        try std.testing.expectApproxEqAbs(@as(F, 0.42), out, tol_val);
+    }
+}

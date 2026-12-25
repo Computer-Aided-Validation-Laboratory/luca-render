@@ -683,7 +683,7 @@ pub fn prepVisNormalsThreadedN(
                 .chunk_node_normals = chunk_node_normals,
                 .node_normals_stride = node_normals_stride,
             };
-            const accum_fn = if (normal_type == .angle_avg)
+            const accum_fn: parachunkexec.RangeFn = if (normal_type == .angle_avg)
                 Stages.runAccumAngleAvgNormals
             else
                 Stages.runAccumAvgNormals;
@@ -852,5 +852,67 @@ test "angle_avg handles quadratic elements (tri6, quad8, quad9)" {
                 tol_val,
             );
         }
+    }
+}
+
+test "angle_avg threaded matches serial and handles degenerate triangles" {
+    const allocator = std.testing.allocator;
+    const tol_val: F = if (F == f32) 1e-5 else 1e-12;
+
+    try std.testing.expect(!NormalType.none.needsNodeAccumulation());
+    try std.testing.expect(!NormalType.exact.needsNodeAccumulation());
+    try std.testing.expect(NormalType.avg.needsNodeAccumulation());
+    try std.testing.expect(NormalType.angle_avg.needsNodeAccumulation());
+
+    // 2 valid triangles + 1 collapsed degenerate triangle (0, 0, 1).
+    var coords_mem = [_]F{
+        0.0, 0.0, 0.0,
+        1.0, 0.0, 0.0,
+        0.0, 1.0, 0.0,
+        1.0, 0.0, 1.0,
+    };
+    const coords = meshtypes.Coords.init(&coords_mem, 4);
+    var conn_mem = [_]usize{
+        0, 1, 2,
+        0, 1, 3,
+        0, 0, 1,
+    };
+    const connect = meshtypes.Connect.init(&conn_mem, 3, 3);
+    const vis = [_]usize{ 0, 1, 2 };
+
+    var serial = try prepVisNormals(
+        .tri3,
+        allocator,
+        &coords,
+        &connect,
+        &vis,
+        .angle_avg,
+    );
+    defer {
+        allocator.free(serial.array.slice);
+        serial.deinit(allocator);
+    }
+
+    var chunk_exec = parachunkexec.ParaChunkExecutor.init(std.testing.io, 2);
+    var threaded = try prepVisNormalsThreaded(
+        .tri3,
+        allocator,
+        &coords,
+        &connect,
+        &vis,
+        .angle_avg,
+        &chunk_exec,
+        1,
+        1,
+        getConnectNodesNum(&connect),
+    );
+    defer {
+        allocator.free(threaded.array.slice);
+        threaded.deinit(allocator);
+    }
+
+    for (serial.array.slice, threaded.array.slice) |sv, tv| {
+        try std.testing.expect(std.math.isFinite(sv));
+        try std.testing.expectApproxEqAbs(sv, tv, tol_val);
     }
 }

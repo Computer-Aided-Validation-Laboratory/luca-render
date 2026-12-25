@@ -608,3 +608,38 @@ test "evalSurfAndJacobian matches parentNodeCoords and outward normal sign" {
         try std.testing.expectApproxEqAbs(eval.d_eta.vec[1], jac.d_eta.vec[1], tol_val);
     }
 }
+
+test "shape functions partition of unity, derivative sum zero, and Kronecker delta" {
+    const tol_val: F = if (F == f32) 1e-5 else 1e-12;
+    inline for (.{ 3, 4, 6, 8, 9 }) |N| {
+        const xi: F = if (N == 3 or N == 6) 0.25 else 0.3;
+        const eta: F = if (N == 3 or N == 6) 0.35 else -0.4;
+        var shape_vals: [N]F = undefined;
+        var d_xi: [N]F = undefined;
+        var d_eta: [N]F = undefined;
+
+        shapeFunc(N, xi, eta, &shape_vals, &d_xi, &d_eta);
+
+        var sum_n: F = 0.0;
+        var sum_d_xi: F = 0.0;
+        var sum_d_eta: F = 0.0;
+        for (0..N) |ii| {
+            sum_n += shape_vals[ii];
+            sum_d_xi += d_xi[ii];
+            sum_d_eta += d_eta[ii];
+        }
+
+        try std.testing.expectApproxEqAbs(@as(F, 1.0), sum_n, tol_val);
+        try std.testing.expectApproxEqAbs(@as(F, 0.0), sum_d_xi, tol_val);
+        try std.testing.expectApproxEqAbs(@as(F, 0.0), sum_d_eta, tol_val);
+
+        const ref_pts = parentNodeCoords(N);
+        for (0..N) |ii| {
+            const w = shapeWeights(N, ref_pts[ii][0], ref_pts[ii][1]);
+            for (0..N) |jj| {
+                const expected: F = if (ii == jj) 1.0 else 0.0;
+                try std.testing.expectApproxEqAbs(expected, w[jj], tol_val);
+            }
+        }
+    }
+}

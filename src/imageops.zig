@@ -328,4 +328,22 @@ test "5-D image batch buffer helpers" {
 
     view.set(&[_]usize{ 1, 5, 7 }, 42.5);
     try std.testing.expectEqual(@as(F, 42.5), batch.get(&[_]usize{ 1, 2, 1, 5, 7 }));
+
+    // Expected validation errors.
+    const empty_cams = [_][2]u32{};
+    try std.testing.expectError(error.NoCameras, calcImageBatchDims(&empty_cams, 1, 1));
+    try std.testing.expectError(error.InvalidFrameCount, calcImageBatchDims(&cam_pixels, 0, 1));
+    try std.testing.expectError(
+        error.InvalidChannelCount,
+        calcImageBatchDims(&cam_pixels, 1, 0),
+    );
+    const bad_cams = [_][2]u32{.{ 0, 10 }};
+    try std.testing.expectError(
+        error.InvalidCameraPixels,
+        calcImageBatchDims(&bad_cams, 1, 1),
+    );
+    try std.testing.expectError(
+        error.InvalidImageArrayDims,
+        validateImageBatchArray(&view, dims),
+    );
 }

@@ -123,4 +123,14 @@ test "SobolSampler stays in [0, 1) and is deterministic" {
         sample(5, 0, 0),
     );
     try std.testing.expect(pixelScramble(1, 2) != pixelScramble(2, 1));
+
+    // Unscrambled invariants: index 0 -> 0.0, index 1 dim 0 -> 0.5, mean of 1024 -> ~0.5.
+    try std.testing.expectEqual(@as(F, 0.0), sample(0, 0, 0));
+    try std.testing.expectEqual(@as(F, 0.0), sample(0, 17, 0));
+    try std.testing.expectApproxEqAbs(@as(F, 0.5), sample(1, 0, 0), 1e-12);
+    var sum: F = 0.0;
+    for (0..1024) |ii| {
+        sum += sample(ii, 0, 0);
+    }
+    try std.testing.expectApproxEqAbs(@as(F, 0.5), sum / 1024.0, 1e-3);
 }

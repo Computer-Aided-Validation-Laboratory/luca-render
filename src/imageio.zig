@@ -1644,3 +1644,48 @@ test "loadBMP loads 8-bit grayscale BMP with exact integer values" {
         }
     }
 }
+
+test "loadBMP handles palette-less 8-bit BMP and rejects invalid headers" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    // 1. Minimal valid 2x2 palette-less 8-bit BMP (offset == 54, bottom-up).
+    var bmp_bytes: [54 + 8]u8 = @splat(0);
+    bmp_bytes[0] = 'B';
+    bmp_bytes[1] = 'M';
+    std.mem.writeInt(u32, bmp_bytes[2..6], bmp_bytes.len, .little);
+    std.mem.writeInt(u32, bmp_bytes[10..14], 54, .little);
+    std.mem.writeInt(u32, bmp_bytes[14..18], 40, .little);
+    std.mem.writeInt(i32, bmp_bytes[18..22], 2, .little);
+    std.mem.writeInt(i32, bmp_bytes[22..26], 2, .little);
+    std.mem.writeInt(u16, bmp_bytes[26..28], 1, .little);
+    std.mem.writeInt(u16, bmp_bytes[28..30], 8, .little);
+    // Bottom row (row 1): 10, 20 (+ 2 pad bytes)
+    bmp_bytes[54] = 10;
+    bmp_bytes[55] = 20;
+    // Top row (row 0): 30, 40 (+ 2 pad bytes)
+    bmp_bytes[58] = 30;
+    bmp_bytes[59] = 40;
+
+    try tmp.dir.writeFile(io, .{ .sub_path = "no_pal.bmp", .data = &bmp_bytes });
+    const ok_path = try tmp.dir.realPathFileAlloc(io, "no_pal.bmp", allocator);
+    defer allocator.free(ok_path);
+
+    var tex = try loadBMP(u8, 1, allocator, io, ok_path);
+    defer tex.deinit(allocator);
+    try std.testing.expectEqual(@as(u8, 30), tex.getVal(0, 0, 0));
+    try std.testing.expectEqual(@as(u8, 40), tex.getVal(0, 0, 1));
+    try std.testing.expectEqual(@as(u8, 10), tex.getVal(0, 1, 0));
+    try std.testing.expectEqual(@as(u8, 20), tex.getVal(0, 1, 1));
+
+    // 2. Non-BMP signature returns error.NotABMP.
+    try tmp.dir.writeFile(io, .{ .sub_path = "bad_sig.bmp", .data = "NOTABMPFILE1234" });
+    const bad_path = try tmp.dir.realPathFileAlloc(io, "bad_sig.bmp", allocator);
+    defer allocator.free(bad_path);
+    try std.testing.expectError(
+        error.NotABMP,
+        loadBMP(u8, 1, allocator, io, bad_path),
+    );
+}
