@@ -58,6 +58,17 @@ pub const NodalInput = struct {
     scale_over: ScaleOver = .over_frames,
 };
 
+/// A per-element constant field (no nodal interpolation), with output gain, offset,
+/// and optional range scaling.
+pub const ElemInput = struct {
+    /// A `Field` indexed `[frame][element][component]` in reference element order.
+    field: fieldtypes.Field,
+    output_gain: F = 1.0,
+    output_offset: F = 0.0,
+    scaling: imageops.ScaleStrategy = .none,
+    scale_over: ScaleOver = .over_frames,
+};
+
 /// Texture shader input specialised for a texture storage type, with node UVs, sampling,
 /// and output scaling.
 pub fn TexInput(comptime Texture: type) type {
@@ -129,6 +140,7 @@ pub const SpeckleInput = struct {
 /// Direct single-channel shader source evaluated without a shader pipe.
 pub const ShaderMonoInput = union(enum) {
     nodal: NodalInput,
+    elem: ElemInput,
     tex_u8: TexInput(texturetypes.TexDataFix(u8, 1)),
     tex_u16: TexInput(texturetypes.TexDataFix(u16, 1)),
     tex_f: TexInput(texturetypes.TexDataFix(F, 1)),
@@ -139,6 +151,7 @@ pub const ShaderMonoInput = union(enum) {
 /// Shader source for a pipe stage, including scalar, RGB, and multifield inputs.
 pub const PipeSourceInput = union(enum) {
     nodal: NodalInput,
+    elem: ElemInput,
     tex_u8: TexInput(texturetypes.TexDataFix(u8, 1)),
     tex_u16: TexInput(texturetypes.TexDataFix(u16, 1)),
     tex_f: TexInput(texturetypes.TexDataFix(F, 1)),
@@ -186,6 +199,16 @@ pub const MeshShaderSetInput = struct {
 };
 
 pub const NodalStatic = struct {
+    field: fieldtypes.Field,
+    output_gain: F = 1.0,
+    output_offset: F = 0.0,
+    scaling: imageops.ScaleStrategy = .none,
+    scale_over: ScaleOver = .over_frames,
+    scale_mul: F = 1.0,
+    scale_add: F = 0.0,
+};
+
+pub const ElemStatic = struct {
     field: fieldtypes.Field,
     output_gain: F = 1.0,
     output_offset: F = 0.0,
@@ -247,6 +270,7 @@ pub const SpeckleStatic = struct {
 
 pub const ShaderMonoStatic = union(enum) {
     nodal: NodalStatic,
+    elem: ElemStatic,
     tex_u8: TexStatic(u8, 1),
     tex_u16: TexStatic(u16, 1),
     tex_f: TexStatic(F, 1),
@@ -256,6 +280,7 @@ pub const ShaderMonoStatic = union(enum) {
 
 pub const PipeSourceStatic = union(enum) {
     nodal: NodalStatic,
+    elem: ElemStatic,
     tex_u8: TexStatic(u8, 1),
     tex_u16: TexStatic(u16, 1),
     tex_f: TexStatic(F, 1),
@@ -390,6 +415,17 @@ pub const NodalPrepared = struct {
     scale_add: F = 0.0,
 };
 
+pub const ElemPrepared = struct {
+    /// Current frame, indexed `[visible_element][component]`.
+    elem_field: lagomath.NDArray(F),
+    output_gain: F = 1.0,
+    output_offset: F = 0.0,
+    scaling: imageops.ScaleStrategy = .none,
+    scale_over: ScaleOver = .over_frames,
+    scale_mul: F = 1.0,
+    scale_add: F = 0.0,
+};
+
 pub fn TexPrepared(comptime T: type, comptime C: usize) type {
     return texPreparedType(T, C);
 }
@@ -472,6 +508,7 @@ pub const SpecklePrepared = struct {
 
 pub const ShaderMonoPrepared = union(enum) {
     nodal: NodalPrepared,
+    elem: ElemPrepared,
     tex_u8: TexPrepared(u8, 1),
     tex_u16: TexPrepared(u16, 1),
     tex_f: TexPrepared(F, 1),
@@ -481,6 +518,7 @@ pub const ShaderMonoPrepared = union(enum) {
 
 pub const PipeSourcePrepared = union(enum) {
     nodal: NodalPrepared,
+    elem: ElemPrepared,
     tex_u8: TexPrepared(u8, 1),
     tex_u16: TexPrepared(u16, 1),
     tex_f: TexPrepared(F, 1),

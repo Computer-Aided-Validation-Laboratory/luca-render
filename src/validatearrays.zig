@@ -179,6 +179,9 @@ fn checkShaderMonoArrays(shader: shadertypes.ShaderMonoInput) InputArrayError!vo
         .nodal => |n| {
             if (!isFiniteSlice(n.field.array_mem)) return error.NonFiniteNodalFields;
         },
+        .elem => |e| {
+            if (!isFiniteSlice(e.field.array_mem)) return error.NonFiniteNodalFields;
+        },
         .func => |f| {
             if (f.uvs) |uvs| try checkUvArrays(&uvs);
         },
@@ -222,6 +225,9 @@ fn checkPipeSourceArrays(source: shadertypes.PipeSourceInput) InputArrayError!vo
         },
         .nodal => |n| {
             if (!isFiniteSlice(n.field.array_mem)) return error.NonFiniteNodalFields;
+        },
+        .elem => |e| {
+            if (!isFiniteSlice(e.field.array_mem)) return error.NonFiniteNodalFields;
         },
         .func, .func_rgb => |f| {
             if (f.uvs) |uvs| try checkUvArrays(&uvs);

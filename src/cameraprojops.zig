@@ -21,6 +21,9 @@ const camera_impl = if (cfg.simd == .on) cameraprojops_simd else cameraprojops_s
 // --------------------------------------------------------------------------------------
 
 pub const CameraPrepared = camera_impl.CameraPrepared;
+pub const CameraRay = cameraprojops_common.CameraRay;
+pub const rayFromIdealRasterPoint = cameraprojops_common.rayFromIdealRasterPoint;
+pub const rayFromObservedRasterPoint = cameraprojops_common.rayFromObservedRasterPoint;
 pub const allCamerasSharePixels = cameraprojops_common.allCamerasSharePixels;
 pub const isNoDistort = cameratypes.isNoDistort;
 pub const calcPixelCenterCoord = cameraprojops_common.calcPixelCenterCoord;

@@ -235,3 +235,97 @@ pub fn avgImage(
         }
     }
 }
+
+// --------------------------------------------------------------------------------------
+// 5-D Image Batch Buffer Helpers ([camera][frame][channel][row][column])
+// --------------------------------------------------------------------------------------
+
+pub fn calcImageBatchDims(
+    camera_pixels: []const [2]u32,
+    num_frames: usize,
+    num_channels: u8,
+) ![5]usize {
+    if (camera_pixels.len == 0) return error.NoCameras;
+    if (num_frames == 0) return error.InvalidFrameCount;
+    if (num_channels == 0) return error.InvalidChannelCount;
+
+    var max_cols: u32 = 0;
+    var max_rows: u32 = 0;
+    for (camera_pixels) |pix| {
+        if (pix[0] == 0 or pix[1] == 0) return error.InvalidCameraPixels;
+        max_cols = @max(max_cols, pix[0]);
+        max_rows = @max(max_rows, pix[1]);
+    }
+
+    return .{
+        camera_pixels.len,
+        num_frames,
+        @as(usize, num_channels),
+        @as(usize, max_rows),
+        @as(usize, max_cols),
+    };
+}
+
+pub fn validateImageBatchArray(
+    images_arr: *const lagomath.NDArray(F),
+    expected_dims: [5]usize,
+) !void {
+    if (images_arr.dims.len != 5) return error.InvalidImageArrayDims;
+    for (0..5) |dd| {
+        if (images_arr.dims[dd] != expected_dims[dd]) {
+            return error.InvalidImageArrayDims;
+        }
+    }
+}
+
+pub fn initImageBatchArray(
+    outer_alloc: std.mem.Allocator,
+    dims: [5]usize,
+) !lagomath.NDArray(F) {
+    return try lagomath.NDArray(F).initFlat(outer_alloc, dims[0..]);
+}
+
+pub fn frameImageView(
+    outer_alloc: std.mem.Allocator,
+    images_arr: *lagomath.NDArray(F),
+    camera_idx: usize,
+    frame_idx: usize,
+) !lagomath.NDArray(F) {
+    std.debug.assert(images_arr.dims.len == 5);
+    return try images_arr.fixedPrefixView(
+        outer_alloc,
+        &[_]usize{ camera_idx, frame_idx },
+    );
+}
+
+test "5-D image batch buffer helpers" {
+    const allocator = std.testing.allocator;
+    const cam_pixels = [_][2]u32{
+        .{ 16, 12 },
+        .{ 20, 10 },
+    };
+    const dims = try calcImageBatchDims(&cam_pixels, 3, 2);
+    try std.testing.expectEqual([5]usize{ 2, 3, 2, 12, 20 }, dims);
+
+    var batch = try initImageBatchArray(allocator, dims);
+    defer {
+        allocator.free(batch.slice);
+        batch.deinit(allocator);
+    }
+
+    try validateImageBatchArray(&batch, dims);
+    try std.testing.expectError(
+        error.InvalidImageArrayDims,
+        validateImageBatchArray(&batch, .{ 2, 3, 1, 12, 20 }),
+    );
+
+    var view = try frameImageView(allocator, &batch, 1, 2);
+    defer view.deinit(allocator);
+    try std.testing.expectEqual(@as(usize, 3), view.dims.len);
+    try std.testing.expectEqual(@as(usize, 2), view.dims[0]);
+    try std.testing.expectEqual(@as(usize, 12), view.dims[1]);
+    try std.testing.expectEqual(@as(usize, 20), view.dims[2]);
+
+    view.set(&[_]usize{ 1, 5, 7 }, 42.5);
+    try std.testing.expectEqual(@as(F, 42.5), batch.get(&[_]usize{ 1, 2, 1, 5, 7 }));
+}

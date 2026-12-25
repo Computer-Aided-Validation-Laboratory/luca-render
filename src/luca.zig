@@ -28,6 +28,7 @@ pub const meshsubtess = @import("meshsubtess.zig");
 pub const sceneops = @import("sceneops.zig");
 pub const parachunkexec = @import("parachunkexec.zig");
 pub const rendergroups = @import("rendergroups.zig");
+pub const sobol = @import("sobol.zig");
 
 // --------------------------------------------------------------------------------------
 // Camera, Distortion & PSF Modules
@@ -53,6 +54,7 @@ pub const specklegeom = @import("specklegeom.zig");
 pub const speckleops = @import("speckleops.zig");
 pub const shadertypes = @import("shadertypes.zig");
 pub const shaderops = @import("shaderops.zig");
+pub const shadereval = @import("shadereval.zig");
 pub const shaderfunc = @import("shaderfunc.zig");
 pub const shaderpipe = @import("shaderpipe.zig");
 
@@ -88,6 +90,7 @@ pub const Field = fieldtypes.Field;
 pub const MeshInput = meshtypes.MeshInput;
 
 pub const CameraInput = cameratypes.CameraInput;
+pub const CameraRay = cameratypes.CameraRay;
 pub const StereoPairInput = cameratypes.StereoPairInput;
 pub const CameraCoordSys = cameratypes.CameraCoordSys;
 pub const SubPixelCenterMap = cameratypes.SubPixelCenterMap;
@@ -129,6 +132,8 @@ pub const ShaderPipeInput = shadertypes.ShaderPipeInput;
 pub const ShaderPipeStageInput = shadertypes.ShaderPipeStageInput;
 pub const PipeSourceInput = shadertypes.PipeSourceInput;
 pub const NodalInput = shadertypes.NodalInput;
+pub const ElemInput = shadertypes.ElemInput;
+pub const SobolSampler = sobol.SobolSampler;
 pub const FuncInput = shadertypes.FuncInput;
 pub const FuncMultiInput = shadertypes.FuncMultiInput;
 pub const TexInput = shadertypes.TexInput;
@@ -169,6 +174,7 @@ test {
     _ = sceneops;
     _ = parachunkexec;
     _ = rendergroups;
+    _ = sobol;
     _ = cameratypes;
     _ = cameraframeops;
     _ = cameraio;
@@ -189,6 +195,7 @@ test {
     _ = speckleops;
     _ = shadertypes;
     _ = shaderops;
+    _ = shadereval;
     _ = shaderfunc;
     _ = shaderpipe;
     _ = csvio;

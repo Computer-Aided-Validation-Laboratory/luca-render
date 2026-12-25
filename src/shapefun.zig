@@ -6,8 +6,11 @@
 //
 // Authors: scepticalrabbit (Lloyd Fletcher), James Panayis
 // --------------------------------------------------------------------------------------
+const std = @import("std");
+const lagomath = @import("lagomath");
 const buildconfig = @import("buildconfig.zig");
 const F = buildconfig.F;
+const Vec3F = buildconfig.Vec3F;
 
 const S = buildconfig.SimdWidth;
 const VecSF = buildconfig.VecSF;
@@ -15,6 +18,17 @@ const VecSF = buildconfig.VecSF;
 // --------------------------------------------------------------------------------------
 // Public Constants & Public Types
 // --------------------------------------------------------------------------------------
+
+pub const FaceJacobian = struct {
+    d_xi: Vec3F,
+    d_eta: Vec3F,
+};
+
+pub const SurfaceEval = struct {
+    point: Vec3F,
+    d_xi: Vec3F,
+    d_eta: Vec3F,
+};
 
 pub const NodalDerivs = struct {
     dNu: [9][9]F,
@@ -110,6 +124,66 @@ pub fn shapeFunc(
         9 => shapeFunc9(xi, eta, n_v, dNu, dNv),
         else => @compileError("Unsupped number of nodes"),
     }
+}
+
+pub fn shapeWeights(comptime N: usize, xi: F, eta: F) [N]F {
+    var shape_vals: [N]F = undefined;
+    var d_n_d_xi: [N]F = undefined;
+    var d_n_d_eta: [N]F = undefined;
+    shapeFunc(N, xi, eta, &shape_vals, &d_n_d_xi, &d_n_d_eta);
+    return shape_vals;
+}
+
+pub inline fn evalSurfAndJacobian(
+    comptime N: usize,
+    xi: F,
+    eta: F,
+    node_coords: *const [N]Vec3F,
+) SurfaceEval {
+    var shape_vals: [N]F = undefined;
+    var d_n_d_xi: [N]F = undefined;
+    var d_n_d_eta: [N]F = undefined;
+    shapeFunc(N, xi, eta, &shape_vals, &d_n_d_xi, &d_n_d_eta);
+
+    var surf_pt = Vec3F.initZeros();
+    var d_xi = Vec3F.initZeros();
+    var d_eta = Vec3F.initZeros();
+    for (0..N) |ii| {
+        const node_pt = node_coords[ii];
+        surf_pt = surf_pt.add(node_pt.mulScal(shape_vals[ii]));
+        d_xi = d_xi.add(node_pt.mulScal(d_n_d_xi[ii]));
+        d_eta = d_eta.add(node_pt.mulScal(d_n_d_eta[ii]));
+    }
+
+    return .{
+        .point = surf_pt,
+        .d_xi = d_xi,
+        .d_eta = d_eta,
+    };
+}
+
+pub fn faceJacobian(
+    comptime N: usize,
+    xi: F,
+    eta: F,
+    node_coords: *const [N]Vec3F,
+) FaceJacobian {
+    var shape_vals: [N]F = undefined;
+    var d_n_d_xi: [N]F = undefined;
+    var d_n_d_eta: [N]F = undefined;
+    shapeFunc(N, xi, eta, &shape_vals, &d_n_d_xi, &d_n_d_eta);
+
+    var d_xi = Vec3F.initZeros();
+    var d_eta = Vec3F.initZeros();
+    for (0..N) |ii| {
+        d_xi = d_xi.add(node_coords[ii].mulScal(d_n_d_xi[ii]));
+        d_eta = d_eta.add(node_coords[ii].mulScal(d_n_d_eta[ii]));
+    }
+
+    return .{
+        .d_xi = d_xi,
+        .d_eta = d_eta,
+    };
 }
 
 pub fn shapeFuncSIMD(
@@ -509,4 +583,28 @@ fn shapeFunc9SIMD(
     v_dN_deta[6] = v_phi[1] * v_dpsi[2];
     v_dN_deta[7] = v_phi[0] * v_dpsi[1];
     v_dN_deta[8] = v_phi[1] * v_dpsi[1];
+}
+
+test "evalSurfAndJacobian matches parentNodeCoords and outward normal sign" {
+    const tol_val: F = if (F == f32) 1e-5 else 1e-12;
+    inline for (.{ 3, 4, 6, 8, 9 }) |N| {
+        const ref_pts = parentNodeCoords(N);
+        var nodes: [N]Vec3F = undefined;
+        for (0..N) |ii| {
+            nodes[ii] = lagomath.initVec3(F, ref_pts[ii][0], ref_pts[ii][1], 0.0);
+        }
+
+        const eval = evalSurfAndJacobian(N, 0.25, 0.25, &nodes);
+        try std.testing.expectApproxEqAbs(@as(F, 0.25), eval.point.vec[0], tol_val);
+        try std.testing.expectApproxEqAbs(@as(F, 0.25), eval.point.vec[1], tol_val);
+        try std.testing.expectApproxEqAbs(@as(F, 0.0), eval.point.vec[2], tol_val);
+
+        const nz = eval.d_xi.vec[0] * eval.d_eta.vec[1] -
+            eval.d_xi.vec[1] * eval.d_eta.vec[0];
+        try std.testing.expect(nz > 0.0);
+
+        const jac = faceJacobian(N, 0.25, 0.25, &nodes);
+        try std.testing.expectApproxEqAbs(eval.d_xi.vec[0], jac.d_xi.vec[0], tol_val);
+        try std.testing.expectApproxEqAbs(eval.d_eta.vec[1], jac.d_eta.vec[1], tol_val);
+    }
 }

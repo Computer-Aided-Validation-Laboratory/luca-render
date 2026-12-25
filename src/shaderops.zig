@@ -62,6 +62,7 @@ pub fn monoToPipeSource(mono: shadertypes.ShaderMonoInput) shadertypes.PipeSourc
         .tex_u16 => |t| .{ .tex_u16 = t },
         .tex_f => |t| .{ .tex_f = t },
         .nodal => |n| .{ .nodal = n },
+        .elem => |e| .{ .elem = e },
         .func => |f| .{ .func = f },
         .speckle => |s| .{ .speckle = s },
     };
@@ -73,6 +74,7 @@ pub fn pipeSourceToMono(source: shadertypes.PipeSourceInput) !shadertypes.Shader
         .tex_u16 => |t| .{ .tex_u16 = t },
         .tex_f => |t| .{ .tex_f = t },
         .nodal => |n| .{ .nodal = n },
+        .elem => |e| .{ .elem = e },
         .func => |f| .{ .func = f },
         .speckle => |s| .{ .speckle = s },
         .func_rgb => error.DirectMonoFuncRequiresMono,

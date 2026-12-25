@@ -84,6 +84,12 @@ pub const FOVScaling = struct {
     pixel_per_leng: [2]F,
 };
 
+/// World-space primary camera ray with unit-normalised direction.
+pub const CameraRay = struct {
+    origin: buildconfig.Vec3F,
+    dir: buildconfig.Vec3F,
+};
+
 pub inline fn isNoDistort(distort: anytype) bool {
     return switch (distort) {
         .none => true,
@@ -321,6 +327,38 @@ pub fn CameraPreparedType(comptime CameraBackend: type) type {
                 .x_off = self.principal_point_px[0],
                 .y_off = self.principal_point_px[1],
             };
+        }
+
+        pub inline fn rayFromIdealRasterPoint(
+            self: *const Self,
+            ideal_x_px: F,
+            ideal_y_px: F,
+        ) CameraRay {
+            const focal_px = self.calcFocalPx();
+            const offsets = self.calcRasterOffsets();
+            const x_cam = (ideal_x_px - offsets.x_off) / focal_px.fx;
+            const y_cam = -(ideal_y_px - offsets.y_off) / focal_px.fy;
+            const rot = self.rot_world.matrix;
+            const dx = rot.get(0, 0) * x_cam + rot.get(0, 1) * y_cam - rot.get(0, 2);
+            const dy = rot.get(1, 0) * x_cam + rot.get(1, 1) * y_cam - rot.get(1, 2);
+            const dz = rot.get(2, 0) * x_cam + rot.get(2, 1) * y_cam - rot.get(2, 2);
+            const inv_len = 1.0 / @sqrt(dx * dx + dy * dy + dz * dz);
+            return .{
+                .origin = self.pos_world,
+                .dir = lagomath.initVec3(F, dx * inv_len, dy * inv_len, dz * inv_len),
+            };
+        }
+
+        pub inline fn rayFromObservedRasterPoint(
+            self: *const Self,
+            obs_x_px: F,
+            obs_y_px: F,
+        ) !CameraRay {
+            if (isNoDistort(self.distort)) {
+                return self.rayFromIdealRasterPoint(obs_x_px, obs_y_px);
+            }
+            const ideal = try self.calcPinholeRasterPoint(obs_x_px, obs_y_px);
+            return self.rayFromIdealRasterPoint(ideal[0], ideal[1]);
         }
     };
 }

@@ -24,6 +24,24 @@ const camera_impl = if (cfg.simd == .on) cameraprojops_simd else cameraprojops_s
 // Public Entry-Point Func
 // --------------------------------------------------------------------------------------
 
+pub const CameraRay = cameratypes.CameraRay;
+
+pub inline fn rayFromIdealRasterPoint(
+    camera: *const cameratypes.CameraPreparedType(camera_impl),
+    ideal_x_px: F,
+    ideal_y_px: F,
+) CameraRay {
+    return camera.rayFromIdealRasterPoint(ideal_x_px, ideal_y_px);
+}
+
+pub inline fn rayFromObservedRasterPoint(
+    camera: *const cameratypes.CameraPreparedType(camera_impl),
+    obs_x_px: F,
+    obs_y_px: F,
+) !CameraRay {
+    return try camera.rayFromObservedRasterPoint(obs_x_px, obs_y_px);
+}
+
 pub inline fn calcPixelCenterCoord(pixel: usize) F {
     return @as(F, @floatFromInt(pixel)) + 0.5;
 }
@@ -514,4 +532,54 @@ test "camera preparation propagates polynomial inverse errors without leaking" {
         error.SingularJac,
         cameratypes.CameraPreparedType(camera_impl).init(std.testing.allocator, input),
     );
+}
+
+test "rayFromIdealRasterPoint and rayFromObservedRasterPoint match camera frame" {
+    const input = cameratypes.CameraInput{
+        .pixels_num = .{ 100, 80 },
+        .pixels_size = .{ 0.01, 0.01 },
+        .pos_world = lagomath.initVec3(F, 1.0, 2.0, 5.0),
+        .rot_world = rotation.Rotation.init(0.0, 0.0, 0.0),
+        .roi_cent_world = lagomath.initVec3(F, 1.0, 2.0, 0.0),
+        .focal_length = 1.0,
+        .sub_sample = 1,
+        .distort = .none,
+        .subpixel_center_map = .per_tile,
+    };
+
+    const camera = try cameratypes.CameraPreparedType(camera_impl).init(
+        std.testing.allocator,
+        input,
+    );
+    defer camera.deinit(std.testing.allocator);
+
+    // Principal point (50, 40) points straight along -Z in world space.
+    const center_ray = rayFromIdealRasterPoint(&camera, 50.0, 40.0);
+    try std.testing.expectApproxEqAbs(@as(F, 1.0), center_ray.origin.vec[0], unit_abs_tol);
+    try std.testing.expectApproxEqAbs(@as(F, 2.0), center_ray.origin.vec[1], unit_abs_tol);
+    try std.testing.expectApproxEqAbs(@as(F, 5.0), center_ray.origin.vec[2], unit_abs_tol);
+    try std.testing.expectApproxEqAbs(@as(F, 0.0), center_ray.dir.vec[0], unit_abs_tol);
+    try std.testing.expectApproxEqAbs(@as(F, 0.0), center_ray.dir.vec[1], unit_abs_tol);
+    try std.testing.expectApproxEqAbs(@as(F, -1.0), center_ray.dir.vec[2], unit_abs_tol);
+
+    // Raster +x is right (+X_cam), raster +y is down (-Y_cam).
+    const off_ray = try rayFromObservedRasterPoint(&camera, 75.0, 60.0);
+    try std.testing.expect(off_ray.dir.vec[0] > 0.0);
+    try std.testing.expect(off_ray.dir.vec[1] < 0.0);
+    try std.testing.expect(off_ray.dir.vec[2] < 0.0);
+    try std.testing.expectApproxEqAbs(@as(F, 1.0), off_ray.dir.vecLen(), unit_abs_tol);
+
+    // Barrel distortion (k1 < 0): observed off-axis pixel maps to a wider ideal angle.
+    var dist_input = input;
+    dist_input.distort = .{ .brown_con = .{ .k1 = -0.2 } };
+    const dist_cam = try cameratypes.CameraPreparedType(camera_impl).init(
+        std.testing.allocator,
+        dist_input,
+    );
+    defer dist_cam.deinit(std.testing.allocator);
+
+    const dist_ray = try rayFromObservedRasterPoint(&dist_cam, 90.0, 40.0);
+    const pinhole_ray = rayFromIdealRasterPoint(&dist_cam, 90.0, 40.0);
+    try std.testing.expect(dist_ray.dir.vec[0] > pinhole_ray.dir.vec[0]);
+    try std.testing.expectApproxEqAbs(@as(F, 1.0), dist_ray.dir.vecLen(), unit_abs_tol);
 }

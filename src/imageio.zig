@@ -959,31 +959,38 @@ pub fn loadBMP(
             try file_reader.seekBy(@intCast(row_padding));
         }
     } else if (bit_count == 8) {
-        try file_reader.seekTo(14 + dib_size);
-        const palette_size = (offset - (14 + dib_size)) / 4;
+        const header_end: usize = 14 + @as(usize, dib_size);
+        if (offset < header_end) return error.InvalidBMP;
+        const palette_size = (@as(usize, offset) - header_end) / 4;
 
-        const palette = try allocator.alloc([4]u8, palette_size);
-        defer allocator.free(palette);
-
-        for (0..palette_size) |i| try reader.readSliceAll(&palette[i]);
+        var palette: [][4]u8 = &.{};
+        if (palette_size > 0) {
+            try file_reader.seekTo(header_end);
+            palette = try allocator.alloc([4]u8, palette_size);
+            for (0..palette_size) |ii| try reader.readSliceAll(&palette[ii]);
+        }
+        defer if (palette.len > 0) allocator.free(palette);
 
         try file_reader.seekTo(offset);
         const row_padding = (4 - abs_width % 4) % 4;
 
-        for (0..abs_height) |y| {
-            const r = if (height > 0) abs_height - 1 - y else y;
+        for (0..abs_height) |yy| {
+            const rr = if (height > 0) abs_height - 1 - yy else yy;
 
-            for (0..abs_width) |x| {
+            for (0..abs_width) |xx| {
                 const index = try reader.takeByte();
-                const color = palette[index];
+                const color: [4]u8 = if (palette.len > 0) blk: {
+                    if (index >= palette.len) return error.InvalidBMP;
+                    break :blk palette[index];
+                } else .{ index, index, index, 0 };
 
                 if (channels == 3) {
-                    tex.setVal(0, r, x, convertValue(T, color[2]));
-                    tex.setVal(1, r, x, convertValue(T, color[1]));
-                    tex.setVal(2, r, x, convertValue(T, color[0]));
+                    tex.setVal(0, rr, xx, convertValue(T, color[2]));
+                    tex.setVal(1, rr, xx, convertValue(T, color[1]));
+                    tex.setVal(2, rr, xx, convertValue(T, color[0]));
                 } else if (channels == 1) {
                     const val = toGreyScale(color[2], color[1], color[0]);
-                    tex.setVal(0, r, x, convertValue(T, val));
+                    tex.setVal(0, rr, xx, convertValue(T, val));
                 }
             }
 
@@ -1151,6 +1158,9 @@ pub fn CLoadTIFF(
 }
 
 inline fn toGreyScale(r: anytype, g: anytype, b: anytype) F {
+    if (r == g and g == b) {
+        return @as(F, @floatFromInt(r));
+    }
     return 0.299 * @as(F, @floatFromInt(r)) +
         0.587 * @as(F, @floatFromInt(g)) +
         0.114 * @as(F, @floatFromInt(b));
@@ -1594,4 +1604,43 @@ test "output name format reports a short destination buffer" {
         error.NoSpaceLeft,
         formatFrameFieldBaseName(&buff, 0, 12345, 0, "{frame}"),
     );
+}
+
+test "loadBMP loads 8-bit grayscale BMP with exact integer values" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    const rows: usize = 3;
+    const cols: usize = 5;
+    var mat_mem = [_]F{
+        0,   10,  20,  30,  40,
+        50,  100, 127, 128, 150,
+        200, 220, 240, 254, 255,
+    };
+    const mat = lagomath.MatView(F).init(&mat_mem, rows, cols);
+    try saveMatAsImage(
+        io,
+        tmp.dir,
+        "grey8_exact",
+        &mat,
+        .{ .format = .bmp, .file_bits = 8, .scaling = .none },
+    );
+
+    const path = try tmp.dir.realPathFileAlloc(io, "grey8_exact.bmp", allocator);
+    defer allocator.free(path);
+
+    var tex_u8 = try loadBMP(u8, 1, allocator, io, path);
+    defer tex_u8.deinit(allocator);
+    var tex_f = try loadBMP(F, 1, allocator, io, path);
+    defer tex_f.deinit(allocator);
+
+    for (0..rows) |rr| {
+        for (0..cols) |cc| {
+            const expected_u8: u8 = @intFromFloat(mat_mem[rr * cols + cc]);
+            try std.testing.expectEqual(expected_u8, tex_u8.getVal(0, rr, cc));
+            try std.testing.expectEqual(mat_mem[rr * cols + cc], tex_f.getVal(0, rr, cc));
+        }
+    }
 }
