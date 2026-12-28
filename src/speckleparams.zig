@@ -116,7 +116,7 @@ pub fn resolveForMesh(
     mesh_type: MeshType,
     coords: *const meshtypes.Coords,
     connect: *const meshtypes.Connect,
-    uvs: *const NDArray(F),
+    uvs: @import("uvtypes.zig").UVInput,
 ) !speckle.GridParams {
     const lengths = try geom.calibrateReferenceUv(mesh_type, coords, connect, uvs);
     return resolveCalibrated(params, lengths);
@@ -331,14 +331,14 @@ test "mesh resolution calibrates reference geometry rather than UV bounding-box 
     const uvs = try NDArray(F).init(std.testing.allocator, &texcoords, &.{ 3, 2 });
     defer uvs.deinit(std.testing.allocator);
     const physical = Disk2DParams{ .coverage = 0.5, .radius = 0.1 };
-    const grid = try resolveForMesh(.{ .disk = physical }, .tri3, &coords, &connect, &uvs);
+    const grid = try resolveForMesh(.{ .disk = physical }, .tri3, &coords, &connect, .{ .nodal = uvs });
     const tol: F = if (F == f32) 2e-6 else 2e-14;
     try std.testing.expectApproxEqRel(physical.radius, grid.radius_mean / grid.cells_per_uv[0] * 8, tol);
     try std.testing.expectApproxEqRel(physical.radius, grid.radius_mean / grid.cells_per_uv[1] * 12, tol);
     for (&positions) |*value| value.* *= 1000;
     var scaled = physical;
     scaled.radius *= 1000;
-    const rescaled = try resolveForMesh(.{ .disk = scaled }, .tri3, &coords, &connect, &uvs);
+    const rescaled = try resolveForMesh(.{ .disk = scaled }, .tri3, &coords, &connect, .{ .nodal = uvs });
     for (grid.cells_per_uv, rescaled.cells_per_uv) |before, after|
         try std.testing.expectApproxEqRel(before, after, tol);
     try std.testing.expectEqual(grid.radius_mean, rescaled.radius_mean);
@@ -353,7 +353,7 @@ test "mesh resolution calibrates reference geometry rather than UV bounding-box 
         .foreground = 0.17,
         .background = 0.83,
     };
-    const perlin_grid = try resolveForMesh(.{ .perlin = perlin }, .tri3, &coords, &connect, &uvs);
+    const perlin_grid = try resolveForMesh(.{ .perlin = perlin }, .tri3, &coords, &connect, .{ .nodal = uvs });
     try std.testing.expectEqual(config.Pattern.perlin, perlin_grid.pattern);
     for ([_]F{ 4, 6 }, perlin_grid.cells_per_uv) |expected, actual|
         try std.testing.expectApproxEqRel(expected, actual, tol);

@@ -8,6 +8,7 @@
 // --------------------------------------------------------------------------------------
 const shaderfunc = @import("shaderfunc.zig");
 const lagomath = @import("lagomath");
+const UVInput = @import("uvtypes.zig").UVInput;
 const std = @import("std");
 
 const buildconfig = @import("buildconfig.zig");
@@ -69,12 +70,12 @@ pub const ElemInput = struct {
     scale_over: ScaleOver = .over_frames,
 };
 
-/// Texture shader input specialised for a texture storage type, with node UVs, sampling,
+/// Texture shader input specialised for a texture storage type, with UVs, sampling,
 /// and output scaling.
 pub fn TexInput(comptime Texture: type) type {
     return struct {
-        /// Shape `[node][2]` in reference node order, with `u` then `v`.
-        uvs: lagomath.NDArray(F),
+        /// Reference UVs in geometry-node or element-local order.
+        uvs: UVInput,
         tex: Texture,
         samp_cfg: texturetypes.TexSampConfig = .{
             .sample = .cubic_catmull_rom,
@@ -90,7 +91,7 @@ pub fn TexInput(comptime Texture: type) type {
 /// remapping.
 pub const FuncInput = struct {
     /// Required in `.uv` mode; same layout as `TexInput.uvs`.
-    uvs: ?lagomath.NDArray(F) = null,
+    uvs: ?UVInput = null,
     coord_mode: shaderfunc.FuncCoordMode = .para,
     builtin: shaderfunc.FuncShaderBuiltin,
     params: shaderfunc.FuncShaderParams = .{},
@@ -115,7 +116,7 @@ pub const FuncChannel = struct {
 /// configuration per channel.
 pub const FuncMultiInput = struct {
     /// Shared UV array; see `FuncInput.uvs`.
-    uvs: ?lagomath.NDArray(F) = null,
+    uvs: ?UVInput = null,
     coord_mode: shaderfunc.FuncCoordMode = .para,
     /// Function settings in output channel order.
     channels: []const FuncChannel,
@@ -124,7 +125,7 @@ pub const FuncMultiInput = struct {
 /// A procedural speckle shader with node UVs, pattern controls, and output remapping.
 pub const SpeckleInput = struct {
     /// Reference texture coordinates; see `TexInput.uvs` for layout.
-    uvs: lagomath.NDArray(F),
+    uvs: UVInput,
     params: speckleparams.SpeckleParams,
     /// Apply `sample * output_gain + output_offset` before `scaling`.
     output_gain: F = 1.0,

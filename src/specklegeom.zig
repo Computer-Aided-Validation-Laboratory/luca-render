@@ -14,7 +14,7 @@ const MeshType = meshtypes.MeshType;
 const meshtypes = @import("meshtypes.zig");
 const NDArray = lagomath.NDArray;
 const shapefun = @import("shapefun.zig");
-const validatearrays = @import("validatearrays.zig");
+const uvtypes = @import("uvtypes.zig");
 const Vec3 = lagomath.Vec3T(F);
 
 /// Borrows mesh arrays without allocating. Returns Lu and Lv with Lu*Lv = Aphys/Auv.
@@ -24,25 +24,26 @@ pub fn calibrateReferenceUv(
     mesh_type: MeshType,
     coords: *const meshtypes.Coords,
     connect: *const meshtypes.Connect,
-    uvs: *const NDArray(F),
+    uvs: uvtypes.UVInput,
 ) ![2]F {
-    // Full validation checks this before scanning UVs, but calibration also runs
-    // with validation off and can be called on its own. Connectivity is a caller invariant.
-    try validatearrays.checkUvLayout(uvs, coords.mat.rows_num);
-    return switch (mesh_type) {
-        .tri3, .tri3opt => calibrate(3, coords, connect, uvs),
-        .tri6 => calibrate(6, coords, connect, uvs),
-        .quad4 => calibrate(4, coords, connect, uvs),
-        .quad8 => calibrate(8, coords, connect, uvs),
-        .quad9 => calibrate(9, coords, connect, uvs),
+    try uvtypes.validateLayout(uvs, connect, coords.mat.rows_num);
+    return switch (uvs) {
+        inline else => |data, layout| switch (mesh_type) {
+            .tri3, .tri3opt => calibrate(3, layout, coords, connect, data),
+            .tri6 => calibrate(6, layout, coords, connect, data),
+            .quad4 => calibrate(4, layout, coords, connect, data),
+            .quad8 => calibrate(8, layout, coords, connect, data),
+            .quad9 => calibrate(9, layout, coords, connect, data),
+        },
     };
 }
 
 fn calibrate(
     comptime N: usize,
+    comptime layout: std.meta.Tag(uvtypes.UVInput),
     coords: *const meshtypes.Coords,
     connect: *const meshtypes.Connect,
-    uvs: *const NDArray(F),
+    uvs: anytype,
 ) ![2]F {
     std.debug.assert(connect.getNodesPerElem() == N);
     const points = comptime quadrature(N);
@@ -59,12 +60,11 @@ fn calibrate(
         // Subtract an element origin to avoid translation-dependent cancellation in
         // shape derivatives, particularly for small elements far from the world origin.
         const origin = coords.getVec3(nodes[0]);
-        const uv_origin = [2]F{ uvs.get(&.{ nodes[0], 0 }), uvs.get(&.{ nodes[0], 1 }) };
+        const uv_origin = uvtypes.getLocal(layout, uvs, ee, 0, nodes[0]);
         for (nodes, 0..) |node, nn| {
             const position = coords.getVec3(node);
             positions[nn] = position.sub(origin);
-            const u = uvs.get(&.{ node, 0 });
-            const v = uvs.get(&.{ node, 1 });
+            const u, const v = uvtypes.getLocal(layout, uvs, ee, nn, node);
             if (!uvInDomain(u, v)) return error.InvalidSpeckleUvDomain;
             if (N >= 6) uv_nodes[nn] = .{ u, v };
             texcoords[nn] = .{ u - uv_origin[0], v - uv_origin[1] };
@@ -256,7 +256,7 @@ fn testCalibrate(comptime mesh_type: MeshType, positions: []F, texcoords: []F) !
     const connect = meshtypes.Connect.init(&indices, 1, N);
     const uvs = try NDArray(F).init(std.testing.allocator, texcoords, &.{ positions.len / 3, 2 });
     defer uvs.deinit(std.testing.allocator);
-    return calibrateReferenceUv(mesh_type, &coords, &connect, &uvs);
+    return calibrateReferenceUv(mesh_type, &coords, &connect, .{ .nodal = uvs });
 }
 
 test "physical UV calibration preserves unequal planar axes, rotation, units and partial UVs" {
@@ -443,7 +443,7 @@ test "multipart calibration uses physical-area-weighted log axes with f64 reduct
         defer alloc.free(indices);
         for (indices, 0..) |*index, ii| index.* = ii % 6;
         const connect = meshtypes.Connect.init(indices, repeats * 2, 3);
-        const lengths = try calibrateReferenceUv(.tri3, &coords, &connect, &uvs);
+        const lengths = try calibrateReferenceUv(.tri3, &coords, &connect, .{ .nodal = uvs });
         try std.testing.expectApproxEqRel(expected_u, @as(f64, lengths[0]), tol);
         try std.testing.expectApproxEqRel(expected_v, @as(f64, lengths[1]), tol);
         const known_uv_area = 2e-6 * @as(f64, @floatFromInt(repeats));
@@ -490,7 +490,7 @@ test "multipart calibration uses physical-area-weighted log axes with f64 reduct
     defer plate_uv_array.deinit(alloc);
     for ([_]F{ 5e-3, 5e-4, 5e-5, 5e-6 }) |height| {
         plate_uvs[2 * grid_nodes + 5] = height;
-        const lengths = try calibrateReferenceUv(.tri3, &plate_coords, &plate_connect, &plate_uv_array);
+        const lengths = try calibrateReferenceUv(.tri3, &plate_coords, &plate_connect, .{ .nodal = plate_uv_array });
         const plate_mean_log = (96 * @log(@as(f64, 8.0 / 12.0)) +
             0.12 * @log(8 * @as(f64, height) / 0.6)) / 96.12;
         const expected_ratio = @exp(plate_mean_log);
@@ -648,14 +648,34 @@ test "calibration rejects zero or nonfinite reference and UV geometry" {
     defer uvs.deinit(std.testing.allocator);
     try std.testing.expectError(
         error.InvalidSpeckleUvGeometry,
-        calibrateReferenceUv(.tri3, &coords, &connect, &uvs),
+        calibrateReferenceUv(.tri3, &coords, &connect, .{ .nodal = uvs }),
     );
 
     // A zero-area physical face has no log-ratio weight, even if both axis
     // numerators vanish. Its usable UV area still belongs to the area integral.
     mixed_positions[9..][0..9].* = .{ 0, 0, 1, 0, 0, 1, 0, 0, 1 };
     mixed_uvs[6..][0..6].* = .{ 0, 0, 1, 0, 0, 1 };
-    const lengths = try calibrateReferenceUv(.tri3, &coords, &connect, &uvs);
+    const lengths = try calibrateReferenceUv(.tri3, &coords, &connect, .{ .nodal = uvs });
     const tol: F = if (F == f32) 1e-6 else 1e-14;
     for (lengths) |length| try std.testing.expectApproxEqRel(@sqrt(@as(F, 0.5)), length, tol);
+}
+
+test "UV charts with equal local scale preserve mesh-wide speckle calibration" {
+    const alloc = std.testing.allocator;
+    var positions = [_]F{ 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1 };
+    var indices = [_]usize{ 0, 1, 2, 1, 0, 3 };
+    const coords = meshtypes.Coords.init(&positions, 4);
+    const connect = meshtypes.Connect.init(&indices, 2, 3);
+    var uv_data = [_]F{ 0, 0, 0.5, 0, 0, 0.5, 1, 0.5, 0.5, 0.5, 0.5, 1 };
+    const elemental = try NDArray(F).init(alloc, &uv_data, &.{ 2, 3, 2 });
+    defer elemental.deinit(alloc);
+    const table = try NDArray(F).init(alloc, &uv_data, &.{ 6, 2 });
+    defer table.deinit(alloc);
+    const uv_indices = meshtypes.IndexTable.init(&.{ 0, 1, 2, 3, 4, 5 }, 2, 3);
+    const chart = try calibrateReferenceUv(.tri3, &coords, &connect, .{ .elemental = elemental });
+    const indexed = try calibrateReferenceUv(.tri3, &coords, &connect, .{
+        .indexed = .{ .values = table, .connect = uv_indices },
+    });
+    try std.testing.expectEqual([2]F{ 2, 2 }, chart);
+    try std.testing.expectEqual(chart, indexed);
 }

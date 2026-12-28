@@ -119,6 +119,28 @@ pub const Coords = struct {
     }
 };
 
+/// Borrowed, packed element-local indices for an attribute.
+pub const IndexTable = struct {
+    slice: []const usize,
+    rows_num: usize,
+    cols_num: usize,
+
+    pub fn init(slice: []const usize, rows_num: usize, cols_num: usize) IndexTable {
+        return .{ .slice = slice, .rows_num = rows_num, .cols_num = cols_num };
+    }
+
+    pub fn getSlice(self: IndexTable, row: usize) []const usize {
+        return self.slice[row * self.cols_num ..][0..self.cols_num];
+    }
+};
+
+pub fn checkIndexShape(table: IndexTable, geom: *const Connect) bool {
+    const rows = geom.getElemsNum();
+    const cols = geom.getNodesPerElem();
+    const len = std.math.mul(usize, rows, cols) catch return false;
+    return table.rows_num == rows and table.cols_num == cols and table.slice.len == len;
+}
+
 /// Row-major connectivity of shape `[element][local_node]`. Entries are
 /// zero-based indices into `Coords`, in the mesh type's local node order.
 pub const Connect = struct {
@@ -166,11 +188,13 @@ pub const Connect = struct {
     }
 };
 
+const NormalInput = normals.NormalInput;
+
 /// Mesh topology, reference coordinates, optional frame displacements, and shader inputs.
 /// Displacements and nodal fields follow the reference node order.
 pub const MeshInput = struct {
     mesh_type: MeshType,
-    normal_type: normals.NormalType = .exact,
+    normals: NormalInput = .exact,
     /// Optional uniform edge subdivision count into linear `.tri3` elements
     /// performed once during static mesh preprocessing (`null` = render native
     /// element, `n >= 1` = divide each edge into `n` segments; `0` is invalid).
