@@ -6,6 +6,7 @@
 //
 // Authors: scepticalrabbit (Lloyd Fletcher), James Panayis
 // --------------------------------------------------------------------------------------
+const attributeops = @import("attributeops.zig");
 const std = @import("std");
 const lagomath = @import("lagomath");
 
@@ -15,17 +16,29 @@ const F = buildconfig.F;
 const fieldtypes = @import("fieldtypes.zig");
 const meshtypes = @import("meshtypes.zig");
 const shadertypes = @import("shadertypes.zig");
+const normals = @import("normals.zig");
+const uvtypes = @import("uvtypes.zig");
 const shapefun = @import("shapefun.zig");
 
 // --------------------------------------------------------------------------------------
 // Internal Types
 // --------------------------------------------------------------------------------------
 
-const VertexKey = struct {
-    kind: u8, // 0 = parent corner, 1 = canonical parent edge
-    step: u8,
-    a: u32,
-    b: u32,
+fn VertexKey(comptime N: usize) type {
+    return struct {
+        kind: enum(u8) { corner, edge },
+        step: u8,
+        a: u32,
+        b: u32,
+        mid: if (N == 4) void else u32 = if (N == 4) {} else 0,
+    };
+}
+
+const GroupKey = struct {
+    vertex: usize,
+    a: usize,
+    b: usize = 0,
+    mid: usize = 0,
 };
 
 const LocalKind = struct {
@@ -39,6 +52,9 @@ fn SubtessPlan(comptime N: usize) type {
         parent_elems: []u32,
         local_pts: []u16,
         local_weights: [][N]F,
+        local_tris: [][3]u16,
+        coords_num: usize,
+        normal_input: normals.NormalInput,
         out_connect: meshtypes.Connect,
         num_out_nodes: usize,
     };
@@ -106,7 +122,7 @@ fn subtessellateTyped(
     mesh: meshtypes.MeshInput,
     divs: u8,
 ) !meshtypes.MeshInput {
-    const plan = try buildPlan(N, is_tri, static_alloc, &mesh.connect, divs);
+    const plan = try buildPlan(N, is_tri, static_alloc, mesh, divs);
 
     const out_coords = try interpolateCoords(N, static_alloc, &mesh.coords, &mesh.connect, &plan);
     const out_disp = if (mesh.disp) |disp|
@@ -117,7 +133,7 @@ fn subtessellateTyped(
 
     return .{
         .mesh_type = .tri3,
-        .normal_type = mesh.normal_type,
+        .normals = plan.normal_input,
         .subtess_divs = null,
         .coords = out_coords,
         .connect = plan.out_connect,
@@ -130,9 +146,16 @@ fn buildPlan(
     comptime N: usize,
     comptime is_tri: bool,
     static_alloc: std.mem.Allocator,
-    connect: *const meshtypes.Connect,
+    mesh: meshtypes.MeshInput,
     divs_u8: u8,
 ) !SubtessPlan(N) {
+    const connect = &mesh.connect;
+    const explicit = switch (mesh.normals) {
+        .avg, .angle_avg => |groups| groups,
+        .none, .exact => null,
+    };
+    if (explicit != null) _ = try normals.createNormalStaticFromInput(static_alloc, mesh.normals, connect);
+
     const n: usize = @intCast(divs_u8);
     const n_f: F = @floatFromInt(n);
     const num_elems = connect.table.rows_num;
@@ -264,7 +287,7 @@ fn buildPlan(
     const est_boundary_keys: usize = num_elems * (if (is_tri) 3 * n else 4 * n) / 2 + 16;
     const est_total_nodes: usize = num_elems * num_interior_per_elem + est_boundary_keys;
 
-    var vertex_map = std.AutoHashMap(VertexKey, usize).init(static_alloc);
+    var vertex_map = std.AutoHashMap(VertexKey(N), usize).init(static_alloc);
     try vertex_map.ensureTotalCapacity(@intCast(@min(est_boundary_keys, std.math.maxInt(u32))));
 
     var parent_elems: std.ArrayList(u32) = .empty;
@@ -272,38 +295,22 @@ fn buildPlan(
     try parent_elems.ensureTotalCapacity(static_alloc, est_total_nodes);
     try local_pts.ensureTotalCapacity(static_alloc, est_total_nodes);
 
-    const out_connect = try meshtypes.Connect.initAlloc(static_alloc, num_elems * num_local_tris, 3);
+    const child_elems = try std.math.mul(usize, num_elems, num_local_tris);
+    const out_connect = try meshtypes.Connect.initAlloc(static_alloc, child_elems, 3);
     const elem_vert_ids = try static_alloc.alloc(usize, num_local_pts);
 
     for (0..num_elems) |e_idx| {
         const elem = connect.getElem(e_idx);
         const e_u32: u32 = @intCast(e_idx);
 
-        for (0..num_local_pts) |loc_idx| {
-            const lk = local_kinds[loc_idx];
+        for (local_kinds, 0..) |lk, loc_idx| {
             if (lk.kind == 255) {
                 const vid = parent_elems.items.len;
                 try parent_elems.append(static_alloc, e_u32);
                 try local_pts.append(static_alloc, @intCast(loc_idx));
                 elem_vert_ids[loc_idx] = vid;
             } else {
-                const key: VertexKey = if (lk.kind < 10)
-                    .{
-                        .kind = 0,
-                        .step = 0,
-                        .a = @intCast(elem[lk.kind]),
-                        .b = 0,
-                    }
-                else blk: {
-                    const ep = edge_pairs[lk.kind - 10];
-                    const a: u32 = @intCast(elem[ep[0]]);
-                    const b: u32 = @intCast(elem[ep[1]]);
-                    break :blk if (a < b)
-                        .{ .kind = 1, .step = lk.step, .a = a, .b = b }
-                    else
-                        .{ .kind = 1, .step = divs_u8 - lk.step, .a = b, .b = a };
-                };
-
+                const key = vertexKey(N, elem, &edge_pairs, lk, divs_u8);
                 const gop = try vertex_map.getOrPut(key);
                 if (!gop.found_existing) {
                     const vid = parent_elems.items.len;
@@ -326,12 +333,121 @@ fn buildPlan(
         }
     }
 
+    const child_groups = if (explicit) |groups|
+        try buildChildNormalGroups(N, static_alloc, connect, groups, &out_connect, &edge_pairs, local_kinds, local_tris, divs_u8)
+    else
+        null;
+
     return .{
         .parent_elems = parent_elems.items,
         .local_pts = local_pts.items,
         .local_weights = local_weights,
+        .local_tris = local_tris,
+        .coords_num = mesh.coords.mat.rows_num,
+        .normal_input = switch (mesh.normals) {
+            .avg => .{ .avg = child_groups },
+            .angle_avg => .{ .angle_avg = child_groups },
+            .exact => .exact,
+            .none => .none,
+        },
         .out_connect = out_connect,
         .num_out_nodes = parent_elems.items.len,
+    };
+}
+
+fn vertexKey(
+    comptime N: usize,
+    elem: []const usize,
+    edge_pairs: []const [2]usize,
+    point: LocalKind,
+    divs: u8,
+) VertexKey(N) {
+    if (point.kind < 10)
+        return .{ .kind = .corner, .step = 0, .a = @intCast(elem[point.kind]), .b = 0 };
+
+    const edge = point.kind - 10;
+    const corners = edge_pairs[edge];
+    const a: u32 = @intCast(elem[corners[0]]);
+    const b: u32 = @intCast(elem[corners[1]]);
+    const mid = if (N == 4) {} else @as(u32, @intCast(elem[edge_pairs.len + edge]));
+    return if (a < b)
+        .{ .kind = .edge, .step = point.step, .a = a, .b = b, .mid = mid }
+    else
+        .{ .kind = .edge, .step = divs - point.step, .a = b, .b = a, .mid = mid };
+}
+
+/// Match smoothing groups only at the same child geometry vertex.
+fn buildChildNormalGroups(
+    comptime N: usize,
+    static_alloc: std.mem.Allocator,
+    connect: *const meshtypes.Connect,
+    parent_groups: normals.NormalConnect,
+    out_connect: *const meshtypes.Connect,
+    edge_pairs: []const [2]usize,
+    local_kinds: []const LocalKind,
+    local_tris: []const [3]u16,
+    divs: u8,
+) !normals.NormalConnect {
+    const out = try static_alloc.alloc(usize, out_connect.table_mem.len);
+    errdefer static_alloc.free(out);
+    const verts = try static_alloc.alloc(usize, local_kinds.len);
+    defer static_alloc.free(verts);
+    const groups = try static_alloc.alloc(usize, local_kinds.len);
+    defer static_alloc.free(groups);
+    var group_map = std.AutoHashMap(GroupKey, usize).init(static_alloc);
+    defer group_map.deinit();
+    var next_group: usize = 0;
+
+    for (0..connect.getElemsNum()) |elem_idx| {
+        const elem = connect.getElem(elem_idx);
+        const ids = parent_groups.connect.getSlice(elem_idx);
+        const tri_base = elem_idx * local_tris.len;
+        for (local_tris, 0..) |tri, tri_idx| {
+            const nodes = out_connect.getElem(tri_base + tri_idx);
+            for (tri, nodes) |point, node| verts[point] = node;
+        }
+        for (local_kinds, verts, groups) |point, vertex, *group| {
+            if (point.kind == 255) {
+                group.* = next_group;
+                next_group += 1;
+                continue;
+            }
+
+            const key: GroupKey = if (point.kind < 10) .{
+                .vertex = vertex,
+                .a = ids[point.kind],
+            } else blk: {
+                const edge = point.kind - 10;
+                const mid = if (N == 4) 0 else ids[edge_pairs.len + edge];
+                if (N != 4 and @as(usize, point.step) * 2 == divs)
+                    break :blk .{ .vertex = vertex, .a = mid };
+
+                // Geometry orientation determines endpoint order even when group
+                // numbering is reversed. Both endpoints and the midside must match.
+                const corners = edge_pairs[edge];
+                const forward = elem[corners[0]] < elem[corners[1]];
+                break :blk .{
+                    .vertex = vertex,
+                    .a = ids[corners[if (forward) 0 else 1]],
+                    .b = ids[corners[if (forward) 1 else 0]],
+                    .mid = mid,
+                };
+            };
+            const entry = try group_map.getOrPut(key);
+            if (!entry.found_existing) {
+                entry.value_ptr.* = next_group;
+                next_group += 1;
+            }
+            group.* = entry.value_ptr.*;
+        }
+        for (local_tris, 0..) |tri, tri_idx| {
+            const base = (tri_base + tri_idx) * 3;
+            for (tri, 0..) |point, corner| out[base + corner] = groups[point];
+        }
+    }
+    return .{
+        .connect = meshtypes.IndexTable.init(out, out_connect.getElemsNum(), 3),
+        .groups_num = next_group,
     };
 }
 
@@ -370,31 +486,63 @@ fn interpolateCoords(
 fn interpolateUVs(
     comptime N: usize,
     static_alloc: std.mem.Allocator,
-    uvs: lagomath.NDArray(F),
+    uvs: uvtypes.UVInput,
     connect: *const meshtypes.Connect,
     plan: *const SubtessPlan(N),
-) !lagomath.NDArray(F) {
-    const dims = [2]usize{ plan.num_out_nodes, 2 };
-    const out = try lagomath.NDArray(F).initFlat(static_alloc, dims[0..]);
-    const src = uvs.slice;
-    const dst = out.slice;
-
-    for (0..plan.num_out_nodes) |vid| {
-        const elem = connect.getElem(plan.parent_elems[vid]);
-        const w = plan.local_weights[plan.local_pts[vid]];
-        var su: F = 0.0;
-        var sv: F = 0.0;
-        inline for (0..N) |k| {
-            const base = elem[k] * 2;
-            const wk = w[k];
-            su += wk * src[base];
-            sv += wk * src[base + 1];
-        }
-        const dst_base = vid * 2;
-        dst[dst_base] = su;
-        dst[dst_base + 1] = sv;
+) !uvtypes.UVInput {
+    try uvtypes.validate(uvs, connect, plan.coords_num);
+    switch (uvs) {
+        .nodal => |data| {
+            const out = try lagomath.NDArray(F).initFlat(static_alloc, &.{ plan.num_out_nodes, 2 });
+            for (0..plan.num_out_nodes) |vid| {
+                const elem = plan.parent_elems[vid];
+                const point = plan.local_pts[vid];
+                const uv = interpolateLocalUV(N, .nodal, data, connect.getElem(elem), elem, plan.local_weights[point]);
+                out.slice[vid * 2 ..][0..2].* = uv;
+            }
+            return .{ .nodal = out };
+        },
+        inline .elemental, .indexed => |data, layout| {
+            const child_elems = plan.out_connect.getElemsNum();
+            const out = try attributeops.initElemArray(static_alloc, .{ child_elems, 3, 2 });
+            errdefer {
+                static_alloc.free(out.slice);
+                out.deinit(static_alloc);
+            }
+            const point_uvs = try static_alloc.alloc([2]F, plan.local_weights.len);
+            defer static_alloc.free(point_uvs);
+            for (0..connect.getElemsNum()) |elem| {
+                const nodes = connect.getElem(elem);
+                for (point_uvs, plan.local_weights) |*uv, weights| {
+                    uv.* = interpolateLocalUV(N, layout, data, nodes, elem, weights);
+                }
+                for (plan.local_tris, 0..) |tri, tri_idx| {
+                    const child = elem * plan.local_tris.len + tri_idx;
+                    for (tri, 0..) |point, corner| {
+                        out.slice[child * 6 + corner * 2 ..][0..2].* = point_uvs[point];
+                    }
+                }
+            }
+            return .{ .elemental = out };
+        },
     }
-    return out;
+}
+
+fn interpolateLocalUV(
+    comptime N: usize,
+    comptime layout: std.meta.Tag(uvtypes.UVInput),
+    data: anytype,
+    nodes: []const usize,
+    elem: usize,
+    weights: [N]F,
+) [2]F {
+    var uv = [2]F{ 0, 0 };
+    inline for (0..N) |nn| {
+        const source = uvtypes.getLocal(layout, data, elem, nn, nodes[nn]);
+        uv[0] += weights[nn] * source[0];
+        uv[1] += weights[nn] * source[1];
+    }
+    return uv;
 }
 
 fn interpolateField(
@@ -737,7 +885,7 @@ test "meshsubtess: tri6 analytic quadratic reproduction and deduplication" {
             .connect = connect,
             .disp = disp,
             .shaders = .{ .mono_direct = .{ .func = .{
-                .uvs = uvs,
+                .uvs = .{ .nodal = uvs },
                 .coord_mode = .uv,
                 .builtin = .constant,
             } } },
@@ -751,7 +899,7 @@ test "meshsubtess: tri6 analytic quadratic reproduction and deduplication" {
         try std.testing.expectEqual((n + 1) * (n + 1), out.coords.mat.rows_num);
 
         const out_disp = out.disp.?;
-        const out_uvs = out.shaders.mono_direct.?.func.uvs.?;
+        const out_uvs = out.shaders.mono_direct.?.func.uvs.?.nodal;
         for (0..out.coords.mat.rows_num) |v| {
             const sx = out.coords.x(v);
             const sy = out.coords.y(v);
@@ -902,5 +1050,122 @@ test "meshsubtess: quad4, quad8, quad9 analytic reproduction and deduplication" 
             total_area += area;
         }
         try std.testing.expectApproxEqAbs(@as(F, 2.0), total_area, tolerance);
+    }
+}
+
+test "reversed quadratic edge keeps indexed UV seams and explicit smoothing groups" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const alloc = arena.allocator();
+
+    // Two perpendicular right triangles. The shared edge (0,1) has opposite
+    // orientation in the second triangle and includes midside node 3.
+    var positions = [_]F{
+        0,   0, 0, 1,   0,   0,   0,   1,   0,
+        0.5, 0, 0, 0.5, 0.5, 0,   0,   0.5, 0,
+        0,   0, 1, 0,   0,   0.5, 0.5, 0,   0.5,
+    };
+    var geometry = [_]usize{ 0, 1, 2, 3, 4, 5, 1, 0, 6, 3, 7, 8 };
+    // Only the midside group differs. Child edge points split, while original
+    // corners continue to smooth. IDs deliberately reverse the endpoint order.
+    const groups = [_]usize{ 1, 0, 2, 3, 4, 5, 0, 1, 6, 9, 7, 8 };
+    const uv_ids = [_]usize{ 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1 };
+    var uv_values = [_]F{ 0.25, 0.25, 0.75, 0.75 };
+    const uvs = try lagomath.NDArray(F).init(alloc, &uv_values, &.{ 2, 2 });
+    const mesh: meshtypes.MeshInput = .{
+        .mesh_type = .tri6,
+        .coords = meshtypes.Coords.init(&positions, 9),
+        .connect = meshtypes.Connect.init(&geometry, 2, 6),
+        .disp = null,
+        .normals = .{ .avg = .{
+            .connect = meshtypes.IndexTable.init(&groups, 2, 6),
+            .groups_num = 10,
+        } },
+        .shaders = .{ .mono_direct = .{ .func = .{
+            .uvs = .{ .indexed = .{
+                .values = uvs,
+                .connect = meshtypes.IndexTable.init(&uv_ids, 2, 6),
+            } },
+            .coord_mode = .uv,
+            .builtin = .constant,
+        } } },
+    };
+    const divs = 4;
+    const child = try subtessellateMesh(alloc, mesh, divs);
+    const prepared_uv = try uvtypes.createUVStaticFromInput(
+        alloc,
+        child.shaders.mono_direct.?.func.uvs.?,
+        &child.connect,
+        child.coords.mat.rows_num,
+    );
+    const child_static = try normals.createNormalStaticFromInput(alloc, child.normals, &child.connect);
+    const selected = try alloc.alloc(usize, child.connect.getElemsNum());
+    for (selected, 0..) |*elem, ii| elem.* = ii;
+    const prepared = try normals.prepVisNormals(.tri3, alloc, &child.coords, &child.connect, selected, child_static);
+    var edge_geom_ids: [divs + 1]?usize = @splat(null);
+    var edge_group_ids: [divs + 1]?usize = @splat(null);
+    var saw_right_edge: [divs + 1]bool = @splat(false);
+    for (selected) |ee| {
+        const first = ee < divs * divs;
+        for (child.connect.getElem(ee), 0..) |node, nn| {
+            const expected_uv: F = if (first) 0.25 else 0.75;
+            try std.testing.expectEqual(expected_uv, prepared_uv.get(&.{ ee, 0, nn }));
+            try std.testing.expectEqual(expected_uv, prepared_uv.get(&.{ ee, 1, nn }));
+            if (child.coords.y(node) != 0 or child.coords.z(node) != 0) continue;
+
+            const step: usize = @intFromFloat(child.coords.x(node) * divs);
+            const group = child.normals.avg.?.connect.getSlice(ee)[nn];
+            if (first) {
+                edge_geom_ids[step] = node;
+                edge_group_ids[step] = group;
+            } else {
+                try std.testing.expectEqual(edge_geom_ids[step].?, node);
+                try std.testing.expectEqual(step == 0 or step == divs, edge_group_ids[step].? == group);
+                saw_right_edge[step] = true;
+            }
+            if (step > 0 and step < divs) {
+                try std.testing.expectEqual(@as(F, if (first) 0 else 1), prepared.array.get(&.{ ee, 1, nn }));
+                try std.testing.expectEqual(@as(F, if (first) 1 else 0), prepared.array.get(&.{ ee, 2, nn }));
+            }
+        }
+    }
+    for (saw_right_edge) |seen| try std.testing.expect(seen);
+
+    var smooth_mesh = mesh;
+    smooth_mesh.normals = .{ .angle_avg = null };
+    const smooth = try subtessellateMesh(alloc, smooth_mesh, divs);
+    const smooth_static = try normals.createNormalStaticFromInput(alloc, smooth.normals, &smooth.connect);
+    const smooth_prepared = try normals.prepVisNormals(.tri3, alloc, &smooth.coords, &smooth.connect, selected, smooth_static);
+    const inv_sqrt2: F = 1 / @sqrt(@as(F, 2));
+    for (selected) |ee| {
+        for (smooth.connect.getElem(ee), 0..) |node, nn| {
+            const x = smooth.coords.x(node);
+            if (x <= 0 or x >= 1 or smooth.coords.y(node) != 0 or smooth.coords.z(node) != 0) continue;
+            try std.testing.expectApproxEqAbs(inv_sqrt2, smooth_prepared.array.get(&.{ ee, 1, nn }), 4 * std.math.floatEps(F));
+            try std.testing.expectApproxEqAbs(inv_sqrt2, smooth_prepared.array.get(&.{ ee, 2, nn }), 4 * std.math.floatEps(F));
+        }
+    }
+
+    var split_endpoints = mesh;
+    const shared_mid = [_]usize{ 1, 0, 2, 3, 4, 5, 9, 10, 6, 3, 7, 8 };
+    split_endpoints.normals = .{ .avg = .{
+        .connect = meshtypes.IndexTable.init(&shared_mid, 2, 6),
+        .groups_num = 11,
+    } };
+    const shared = try subtessellateMesh(alloc, split_endpoints, divs);
+    const shared_groups = shared.normals.avg.?.connect;
+    edge_group_ids = @splat(null);
+    for (selected) |ee| {
+        const first = ee < divs * divs;
+        for (shared.connect.getElem(ee), 0..) |node, nn| {
+            if (shared.coords.y(node) != 0 or shared.coords.z(node) != 0) continue;
+            const step: usize = @intFromFloat(shared.coords.x(node) * divs);
+            const group = shared_groups.getSlice(ee)[nn];
+            if (first) {
+                edge_group_ids[step] = group;
+            } else {
+                try std.testing.expectEqual(step == divs / 2, edge_group_ids[step].? == group);
+            }
+        }
     }
 }

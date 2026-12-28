@@ -6,6 +6,7 @@
 //
 // Authors: scepticalrabbit (Lloyd Fletcher), James Panayis
 // --------------------------------------------------------------------------------------
+const uvtypes = @import("uvtypes.zig");
 const meshtypes = @import("meshtypes.zig");
 const lagomath = @import("lagomath");
 const shadertypes = @import("shadertypes.zig");
@@ -24,9 +25,8 @@ pub const InputArrayError = error{
     NonFiniteCoordinates,
     NonFiniteDisplacements,
     NonFiniteNodalFields,
-    NonFiniteUvs,
     NonFiniteTexels,
-};
+} || uvtypes.UVError;
 
 // --------------------------------------------------------------------------------------
 // Public Entry-Point Function
@@ -34,7 +34,7 @@ pub const InputArrayError = error{
 
 /// Scans full mesh array payloads (connectivity bounds and uniqueness, floating coordinates,
 /// displacements, nodal fields, UVs, and floating textures for non-finite values).
-/// Assumes structural and metadata validity checks from `checkRenderInps()` have passed.
+/// Assumes mesh and texture metadata validity checks have passed. UV layouts are checked here.
 pub fn checkRenderArrs(meshes: []const meshtypes.MeshInput) InputArrayError!void {
     for (meshes) |mesh| {
         try checkMeshConnectivity(mesh);
@@ -42,20 +42,6 @@ pub fn checkRenderArrs(meshes: []const meshtypes.MeshInput) InputArrayError!void
         try checkMeshDisplacements(mesh);
         try checkMeshShaderArrays(mesh);
     }
-}
-
-pub fn checkUvLayout(uvs: *const lagomath.NDArray(F), coords_num: usize) error{InvalidUvDimensions}!void {
-    if (uvs.dims.len != 2 or uvs.strides.len != 2 or
-        uvs.dims[0] != coords_num or uvs.dims[1] != 2)
-        return error.InvalidUvDimensions;
-
-    if (coords_num == 0) return;
-    // Strides are nonnegative; (last node, V) is the maximum logical offset.
-    const last_node = std.math.mul(usize, coords_num - 1, uvs.strides[0]) catch
-        return error.InvalidUvDimensions;
-    const last_uv = std.math.add(usize, last_node, uvs.strides[1]) catch
-        return error.InvalidUvDimensions;
-    if (last_uv >= uvs.slice.len) return error.InvalidUvDimensions;
 }
 
 pub fn checkTexMultiLayout(tex: anytype) error{InvalidTextureDimensions}!void {
@@ -134,46 +120,30 @@ fn checkMeshDisplacements(mesh: meshtypes.MeshInput) InputArrayError!void {
 // --------------------------------------------------------------------------------------
 
 fn checkMeshShaderArrays(mesh: meshtypes.MeshInput) InputArrayError!void {
-    if (mesh.shaders.mono_direct) |shader| try checkShaderMonoArrays(shader);
-    if (mesh.shaders.mono_pipe) |pipe| try checkPipeArrays(pipe);
-    if (mesh.shaders.ir_direct) |shader| try checkShaderMonoArrays(shader);
-    if (mesh.shaders.ir_pipe) |pipe| try checkPipeArrays(pipe);
-    if (mesh.shaders.rgb_pipe) |pipe| try checkPipeArrays(pipe);
-    if (mesh.shaders.multifield_pipe) |pipe| try checkPipeArrays(pipe);
+    if (mesh.shaders.mono_direct) |shader| try checkShaderMonoArrays(shader, mesh);
+    if (mesh.shaders.mono_pipe) |pipe| try checkPipeArrays(pipe, mesh);
+    if (mesh.shaders.ir_direct) |shader| try checkShaderMonoArrays(shader, mesh);
+    if (mesh.shaders.ir_pipe) |pipe| try checkPipeArrays(pipe, mesh);
+    if (mesh.shaders.rgb_pipe) |pipe| try checkPipeArrays(pipe, mesh);
+    if (mesh.shaders.multifield_pipe) |pipe| try checkPipeArrays(pipe, mesh);
 }
 
-fn checkPipeArrays(pipe: shadertypes.ShaderPipeInput) InputArrayError!void {
+fn checkPipeArrays(pipe: shadertypes.ShaderPipeInput, mesh: meshtypes.MeshInput) InputArrayError!void {
     for (pipe.stages) |stage| {
         switch (stage) {
-            .shader => |src| try checkPipeSourceArrays(src.shader),
+            .shader => |src| try checkPipeSourceArrays(src.shader, mesh),
             else => {},
         }
     }
 }
 
-fn checkUvArrays(uvs: *const lagomath.NDArray(F)) InputArrayError!void {
-    // The layout is already checked. Scan only logical entries, not padding.
-    const nodes = uvs.dims[0];
-    const node_stride = uvs.strides[0];
-    const uv_stride = uvs.strides[1];
-    if (node_stride == 2 and uv_stride == 1) {
-        if (!isFiniteSlice(uvs.slice[0 .. nodes * 2])) return error.NonFiniteUvs;
-    } else {
-        for (0..nodes) |node| {
-            const start = node * node_stride;
-            if (!std.math.isFinite(uvs.slice[start]) or
-                !std.math.isFinite(uvs.slice[start + uv_stride])) return error.NonFiniteUvs;
-        }
-    }
-}
-
-fn checkShaderMonoArrays(shader: shadertypes.ShaderMonoInput) InputArrayError!void {
+fn checkShaderMonoArrays(shader: shadertypes.ShaderMonoInput, mesh: meshtypes.MeshInput) InputArrayError!void {
     switch (shader) {
-        .tex_u8 => |t| try checkUvArrays(&t.uvs),
-        .speckle => |speckle| try checkUvArrays(&speckle.uvs),
-        .tex_u16 => |t| try checkUvArrays(&t.uvs),
+        .tex_u8 => |t| try uvtypes.validate(t.uvs, &mesh.connect, mesh.coords.mat.rows_num),
+        .speckle => |speckle| try uvtypes.validate(speckle.uvs, &mesh.connect, mesh.coords.mat.rows_num),
+        .tex_u16 => |t| try uvtypes.validate(t.uvs, &mesh.connect, mesh.coords.mat.rows_num),
         .tex_f => |t| {
-            try checkUvArrays(&t.uvs);
+            try uvtypes.validate(t.uvs, &mesh.connect, mesh.coords.mat.rows_num);
             if (!isFiniteSlice(t.tex.array.slice)) return error.NonFiniteTexels;
         },
         .nodal => |n| {
@@ -183,30 +153,30 @@ fn checkShaderMonoArrays(shader: shadertypes.ShaderMonoInput) InputArrayError!vo
             if (!isFiniteSlice(e.field.array_mem)) return error.NonFiniteNodalFields;
         },
         .func => |f| {
-            if (f.uvs) |uvs| try checkUvArrays(&uvs);
+            if (f.uvs) |uvs| try uvtypes.validate(uvs, &mesh.connect, mesh.coords.mat.rows_num);
         },
     }
 }
 
-fn checkPipeSourceArrays(source: shadertypes.PipeSourceInput) InputArrayError!void {
+fn checkPipeSourceArrays(source: shadertypes.PipeSourceInput, mesh: meshtypes.MeshInput) InputArrayError!void {
     switch (source) {
-        .tex_u8 => |t| try checkUvArrays(&t.uvs),
-        .speckle => |speckle| try checkUvArrays(&speckle.uvs),
-        .tex_u16 => |t| try checkUvArrays(&t.uvs),
+        .tex_u8 => |t| try uvtypes.validate(t.uvs, &mesh.connect, mesh.coords.mat.rows_num),
+        .speckle => |speckle| try uvtypes.validate(speckle.uvs, &mesh.connect, mesh.coords.mat.rows_num),
+        .tex_u16 => |t| try uvtypes.validate(t.uvs, &mesh.connect, mesh.coords.mat.rows_num),
         .tex_f => |t| {
-            try checkUvArrays(&t.uvs);
+            try uvtypes.validate(t.uvs, &mesh.connect, mesh.coords.mat.rows_num);
             if (!isFiniteSlice(t.tex.array.slice)) return error.NonFiniteTexels;
         },
-        .tex_rgb_u8 => |t| try checkUvArrays(&t.uvs),
-        .tex_rgb_u16 => |t| try checkUvArrays(&t.uvs),
+        .tex_rgb_u8 => |t| try uvtypes.validate(t.uvs, &mesh.connect, mesh.coords.mat.rows_num),
+        .tex_rgb_u16 => |t| try uvtypes.validate(t.uvs, &mesh.connect, mesh.coords.mat.rows_num),
         .tex_rgb_f => |t| {
-            try checkUvArrays(&t.uvs);
+            try uvtypes.validate(t.uvs, &mesh.connect, mesh.coords.mat.rows_num);
             if (!isFiniteSlice(t.tex.array.slice)) return error.NonFiniteTexels;
         },
-        .tex_multi_u8 => |t| try checkUvArrays(&t.uvs),
-        .tex_multi_u16 => |t| try checkUvArrays(&t.uvs),
+        .tex_multi_u8 => |t| try uvtypes.validate(t.uvs, &mesh.connect, mesh.coords.mat.rows_num),
+        .tex_multi_u16 => |t| try uvtypes.validate(t.uvs, &mesh.connect, mesh.coords.mat.rows_num),
         .tex_multi_f => |t| {
-            try checkUvArrays(&t.uvs);
+            try uvtypes.validate(t.uvs, &mesh.connect, mesh.coords.mat.rows_num);
             const array = &t.tex.array;
             const cols = t.tex.cols_num;
             const plane_size = t.tex.rows_num * cols;
@@ -230,10 +200,10 @@ fn checkPipeSourceArrays(source: shadertypes.PipeSourceInput) InputArrayError!vo
             if (!isFiniteSlice(e.field.array_mem)) return error.NonFiniteNodalFields;
         },
         .func, .func_rgb => |f| {
-            if (f.uvs) |uvs| try checkUvArrays(&uvs);
+            if (f.uvs) |uvs| try uvtypes.validate(uvs, &mesh.connect, mesh.coords.mat.rows_num);
         },
         .func_multi => |f| {
-            if (f.uvs) |uvs| try checkUvArrays(&uvs);
+            if (f.uvs) |uvs| try uvtypes.validate(uvs, &mesh.connect, mesh.coords.mat.rows_num);
         },
     }
 }
@@ -260,24 +230,33 @@ test "full multifield payload validation ignores texture padding but rejects non
     const pad = std.math.nan(F);
     var texels = [_]F{ 2, 4, pad, 3, 6, pad, pad, 5, 8, pad, 9, 10, pad };
     var input: shadertypes.PipeSourceInput = .{ .tex_multi_f = .{
-        .uvs = .{ .slice = &uv_mem, .dims = &uv_dims, .strides = &uv_strides },
+        .uvs = .{ .nodal = .{ .slice = &uv_mem, .dims = &uv_dims, .strides = &uv_strides } },
         .tex = .{
             .array = .{ .slice = &texels, .dims = &tex_dims, .strides = &tex_strides },
             .rows_num = 2,
             .cols_num = 2,
         },
     } };
+    var indices = [_]usize{ 0, 1, 2 };
+    var positions: [9]F = undefined;
+    const mesh = meshtypes.MeshInput{
+        .mesh_type = .tri3,
+        .coords = meshtypes.Coords.init(&positions, 3),
+        .connect = meshtypes.Connect.init(&indices, 1, 3),
+        .disp = null,
+        .shaders = .{},
+    };
     try checkTexMultiLayout(input.tex_multi_f.tex);
-    try checkPipeSourceArrays(input);
+    try checkPipeSourceArrays(input, mesh);
     texels[11] = std.math.inf(F);
     try checkTexMultiLayout(input.tex_multi_f.tex);
-    try std.testing.expectError(error.NonFiniteTexels, checkPipeSourceArrays(input));
+    try std.testing.expectError(error.NonFiniteTexels, checkPipeSourceArrays(input, mesh));
 
     // The flat scan must also ignore unused trailing storage.
     @memset(texels[0..8], 1);
     tex_strides = .{ 4, 2, 1 };
     try checkTexMultiLayout(input.tex_multi_f.tex);
-    try checkPipeSourceArrays(input);
+    try checkPipeSourceArrays(input, mesh);
     input.tex_multi_f.tex.array.slice = texels[0..7];
     try std.testing.expectError(error.InvalidTextureDimensions, checkTexMultiLayout(input.tex_multi_f.tex));
 }
@@ -296,7 +275,7 @@ test "full speckle array validation scans UVs and connectivity" {
         .connect = meshtypes.Connect.init(&connect, 1, 3),
         .disp = null,
         .shaders = .{ .mono_direct = .{ .speckle = .{
-            .uvs = uvs,
+            .uvs = .{ .nodal = uvs },
             .params = .{ .disk = .{ .coverage = 0.5, .radius = 0.1 } },
         } } },
     };
@@ -304,7 +283,7 @@ test "full speckle array validation scans UVs and connectivity" {
     for ([_]F{ std.math.nan(F), std.math.inf(F), -std.math.inf(F) }) |invalid| {
         values[0] = invalid;
         try std.testing.expectError(error.NonFiniteUvs, checkRenderArrs(&.{mesh}));
-        try std.testing.expectError(error.NonFiniteUvs, checkPipeSourceArrays(.{ .speckle = mesh.shaders.mono_direct.?.speckle }));
+        try std.testing.expectError(error.NonFiniteUvs, checkPipeSourceArrays(.{ .speckle = mesh.shaders.mono_direct.?.speckle }, mesh));
     }
     values[0] = 0;
     connect[2] = 3;

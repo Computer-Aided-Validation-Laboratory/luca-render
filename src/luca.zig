@@ -64,6 +64,9 @@ pub const shaderpipe = @import("shaderpipe.zig");
 
 pub const csvio = @import("csvio.zig");
 pub const meshio = @import("meshio.zig");
+pub const uvtypes = @import("uvtypes.zig");
+pub const UVInput = uvtypes.UVInput;
+pub const createUVStaticFromInput = uvtypes.createUVStaticFromInput;
 pub const uvio = @import("uvio.zig");
 pub const imageops = @import("imageops.zig");
 pub const clibtiff = @import("clibtiff.zig");
@@ -84,6 +87,10 @@ pub const Rotation = rotation.Rotation;
 
 pub const MeshType = meshtypes.MeshType;
 pub const NormalType = normals.NormalType;
+pub const NormalInput = normals.NormalInput;
+pub const NormalConnect = normals.NormalConnect;
+pub const NormalStatic = normals.NormalStatic;
+pub const IndexTable = meshtypes.IndexTable;
 pub const Coords = meshtypes.Coords;
 pub const Connect = meshtypes.Connect;
 pub const Field = fieldtypes.Field;
@@ -200,6 +207,7 @@ test {
     _ = shaderpipe;
     _ = csvio;
     _ = meshio;
+    _ = uvtypes;
     _ = uvio;
     _ = imageops;
     _ = imageio;
