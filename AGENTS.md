@@ -47,7 +47,14 @@ Use the actual repository build targets and options. Do not assume Riley's or La
 
 1. **Engineering, not formal proof.** Luca supports run-and-done scientific rendering workloads. Work within documented input and numerical assumptions; do not add complexity for arbitrary mathematical pathologies outside that contract.
 
-2. **Validate once, upstream.** Check external inputs at preparation boundaries. Inside hot computational stages, rely on established invariants or assertions; do not repeatedly check `isFinite` or revalidate inputs.
+2. **Validate at boundaries only; assert internally.** External input and I/O validation belongs exclusively at explicit boundary functions (e.g. `validate*`, `validatearrays`, `cameraio`, parameter constructors). Internal preparation, transformation, and rendering code must use `std.debug.assert` only — never run `try validate(...)`, `isFinite` payload scans, or duplicate checks inside internal helpers or hot paths.
+
+### Validation boundary rule (mandatory)
+
+- **Boundary only:** Full runtime validation (bounds, shapes, indices, finiteness scans such as `std.math.isFinite`) lives **only** in explicit input/I/O validation entry points called by consumers according to their validation policy (e.g. `validatearrays.checkRenderArrs`, `uvtypes.validate`, `cameraio`).
+- **No internal validation:** Internal preparation, subdivision, attribute-gathering, and rendering functions (e.g. `createUVStaticFromInput`, `interpolateUVs`, raster/ray kernels) **must not** call `validate(...)`, scan array payloads for `NaN`/`Inf`, or return validation errors for data that belongs to an upstream validation contract.
+- **Asserts only internally:** Inside internal functions, express preconditions with `std.debug.assert(...)` so invariants are checked in debug/safety builds and compiled out in optimised release builds with zero runtime overhead.
+- **Respect consumer validation modes:** Consumers may intentionally skip full payload scans (e.g. Riley's `ValidateInput.fast`). Unconditional validation inside Luca silently breaks that contract and causes severe performance regressions.
 
 3. **Performance is a design requirement.** Consider data layout, cache traffic, branches, SIMD, threading and allocations from the start. Benchmark representative workloads rather than assuming precomputation or abstraction improves performance.
 

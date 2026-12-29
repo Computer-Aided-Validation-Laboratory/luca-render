@@ -103,7 +103,10 @@ pub fn createUVStaticFromInput(
     geom: *const Connect,
     coords_num: usize,
 ) !Array {
-    try validate(input, geom, coords_num);
+    std.debug.assert(blk: {
+        validateLayout(input, geom, coords_num) catch break :blk false;
+        break :blk true;
+    });
     const elems = geom.getElemsNum();
     const nodes = geom.getNodesPerElem();
     const out = try attributeops.initElemArray(outer_alloc, .{ elems, 2, nodes });
@@ -149,9 +152,15 @@ test "strided and indexed UVs gather into component-major rows" {
     }
     try std.testing.expectEqualSlices(F, &.{ 0, 2, 4, 1, 3, 5, 2, 2, 6, 3, 3, 7 }, prepared.slice);
     uv_ids[4] = 4;
-    try std.testing.expectError(error.InvalidUvIndex, createUVStaticFromInput(alloc, indexed, &geom, 4));
+    try std.testing.expectError(
+        error.InvalidUvIndex,
+        validate(indexed, &geom, 4),
+    );
     strides[0] = std.math.maxInt(usize);
-    try std.testing.expectError(error.InvalidUvDimensions, createUVStaticFromInput(alloc, .{ .nodal = values }, &geom, 4));
+    try std.testing.expectError(
+        error.InvalidUvDimensions,
+        validate(.{ .nodal = values }, &geom, 4),
+    );
 }
 
 test "empty geometry retains component-major UV shape" {

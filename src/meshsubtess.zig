@@ -490,7 +490,12 @@ fn interpolateUVs(
     connect: *const meshtypes.Connect,
     plan: *const SubtessPlan(N),
 ) !uvtypes.UVInput {
-    try uvtypes.validate(uvs, connect, plan.coords_num);
+    std.debug.assert(blk: {
+        uvtypes.validateLayout(uvs, connect, plan.coords_num) catch {
+            break :blk false;
+        };
+        break :blk true;
+    });
     switch (uvs) {
         .nodal => |data| {
             const out = try lagomath.NDArray(F).initFlat(static_alloc, &.{ plan.num_out_nodes, 2 });
