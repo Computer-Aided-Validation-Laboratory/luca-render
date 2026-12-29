@@ -1,0 +1,65 @@
+[project]
+name = "Luca"
+summary = "High-performance Zig 0.17.1 library of shared rendering primitives and image formation models for synthetic image metrology (SIM), shared by Riley and Feebee."
+docs = ["README.md"]
+
+[workflow]
+note = "Default to Stage 1. Never advance stages without explicit user direction; passing tests or finishing a feature does not authorise consumer edits or releases."
+
+[[workflow.stages]]
+name = "Stage 1 — Zig library development (default)"
+summary = "Develop and refactor native Zig primitives, types, and focused tests within Luca; treat Riley, Feebee, and Lagomath as read-only unless explicitly authorised."
+commands = [
+    "zig fmt --check .",
+    "zig build test -Doptimize=Debug -Dprecision=f64 -Dsimd=on",
+]
+
+[[workflow.stages]]
+name = "Stage 2 — Consolidation and full verification"
+summary = "Enter only on explicit user request; verify f64 in ReleaseSafe with SIMD on and off plus the public Zig package consumer boundary."
+commands = [
+    "zig build test -Doptimize=ReleaseSafe -Dprecision=f64 -Dsimd=on",
+    "zig build test -Doptimize=ReleaseSafe -Dprecision=f64 -Dsimd=off",
+    "zig build --build-file integration/consumer/build.zig run",
+]
+
+[[workflow.stages]]
+name = "Stage 3 — Consumer integration and release"
+summary = "Enter only when explicitly directed to update a named consumer (Riley or Feebee) or prepare a release; never tag, publish, or push without instruction."
+
+[[commands]]
+title = "Editable sibling development (with local lagomath)"
+commands = [
+    "./zigdev.sh test -Doptimize=Debug -Dprecision=f64 -Dsimd=on",
+    "zig build --fork=../lagomath test",
+]
+
+[[rules]]
+id = "LUCA-001"
+priority = "mandatory"
+instruction = "Enforce the strict validation boundary: full runtime validation (`validate*`, `validatearrays.checkRenderArrs`, `uvtypes.validate`, `cameraio`, `std.math.isFinite` scans) belongs exclusively in explicit boundary entry points. Internal preparation, subdivision, attribute-gathering, and rendering helpers (`createUVStaticFromInput`, `interpolateUVs`, kernels) must use `std.debug.assert` only so consumer fast-validation modes (e.g. Riley's `ValidateInput.fast`) are never broken."
+compact = "Validation boundary only: `validate*`/`isFinite` scans live only at boundary entry points; internal helpers use `std.debug.assert` only (never break consumer `ValidateInput.fast`)."
+
+[[rules]]
+id = "LUCA-002"
+priority = "mandatory"
+instruction = "Preserve acyclic dependency direction: Riley and Feebee depend on Luca; Luca depends on Lagomath. Never import Riley, Feebee, or pyvale in Luca, and do not duplicate Lagomath maths or move renderer-specific traversal/culling/ray-intersection into Luca."
+compact = "Keep dependencies acyclic (`Riley/Feebee -> Luca -> Lagomath`); never import renderers or duplicate Lagomath maths."
+
+[[rules]]
+id = "LUCA-003"
+priority = "mandatory"
+instruction = "Support Riley's 1e-4 px subpixel DIC UQ accuracy target: preserve subsample-level distortion before pixel integration, PSF/shader pipeline semantics, and higher-order reconstruction without trading accuracy for speed."
+compact = "Support 1e-4 px DIC UQ accuracy: keep subsample distortion before pixel integration, PSF/shader semantics, and higher-order reconstruction."
+
+[[rules]]
+id = "LUCA-004"
+priority = "mandatory"
+instruction = "Luca is a native Zig library (`src/luca.zig`); do not add a C ABI, Cython, or Python bindings unless explicitly requested."
+compact = "Native Zig library (`src/luca.zig`) only; no C ABI, Cython, or Python bindings unless requested."
+
+[[rules]]
+id = "LUCA-005"
+priority = "mandatory"
+instruction = "Work within documented run-and-done rendering assumptions without adding complexity for out-of-contract pathologies; preserve existing rendering SIMD kernels (do not impose Lagomath's scalar-first SIMD gate on Luca)."
+compact = "Work within run-and-done rendering assumptions; preserve existing rendering SIMD kernels."

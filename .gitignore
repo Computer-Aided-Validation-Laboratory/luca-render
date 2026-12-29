@@ -16,3 +16,4 @@ plans/
 zig-out/
 zig-pkg/
 *.o
+AGENTS.override.md
