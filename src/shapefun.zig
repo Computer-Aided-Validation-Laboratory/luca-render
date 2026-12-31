@@ -186,6 +186,81 @@ pub fn faceJacobian(
     };
 }
 
+pub fn shapeWeightsSIMD(
+    comptime N: usize,
+    v_xi: VecSF,
+    v_eta: VecSF,
+    v_shape: *[N]VecSF,
+) void {
+    const v_one: VecSF = @splat(1.0);
+    switch (N) {
+        3 => {
+            v_shape[0] = v_one - v_xi - v_eta;
+            v_shape[1] = v_xi;
+            v_shape[2] = v_eta;
+        },
+        4 => {
+            const v_q: VecSF = @splat(0.25);
+            const v_omx = v_one - v_xi;
+            const v_opx = v_one + v_xi;
+            const v_omy = v_one - v_eta;
+            const v_opy = v_one + v_eta;
+            v_shape[0] = v_q * v_omx * v_omy;
+            v_shape[1] = v_q * v_opx * v_omy;
+            v_shape[2] = v_q * v_opx * v_opy;
+            v_shape[3] = v_q * v_omx * v_opy;
+        },
+        6 => {
+            const v_two: VecSF = @splat(2.0);
+            const v_four: VecSF = @splat(4.0);
+            const v_l1 = v_one - v_xi - v_eta;
+            v_shape[0] = v_l1 * @mulAdd(VecSF, v_two, v_l1, -v_one);
+            v_shape[1] = v_xi * @mulAdd(VecSF, v_two, v_xi, -v_one);
+            v_shape[2] = v_eta * @mulAdd(VecSF, v_two, v_eta, -v_one);
+            v_shape[3] = v_four * v_l1 * v_xi;
+            v_shape[4] = v_four * v_xi * v_eta;
+            v_shape[5] = v_four * v_eta * v_l1;
+        },
+        8 => {
+            const v_half: VecSF = @splat(0.5);
+            const v_neg_q: VecSF = @splat(-0.25);
+            const v_omx = v_one - v_xi;
+            const v_opx = v_one + v_xi;
+            const v_omy = v_one - v_eta;
+            const v_opy = v_one + v_eta;
+            const v_omx2 = v_one - v_xi * v_xi;
+            const v_omy2 = v_one - v_eta * v_eta;
+            v_shape[0] = v_neg_q * v_omx * v_omy * (v_one + v_xi + v_eta);
+            v_shape[1] = v_neg_q * v_opx * v_omy * (v_one - v_xi + v_eta);
+            v_shape[2] = v_neg_q * v_opx * v_opy * (v_one - v_xi - v_eta);
+            v_shape[3] = v_neg_q * v_omx * v_opy * (v_one + v_xi - v_eta);
+            v_shape[4] = v_half * v_omx2 * v_omy;
+            v_shape[5] = v_half * v_opx * v_omy2;
+            v_shape[6] = v_half * v_omx2 * v_opy;
+            v_shape[7] = v_half * v_omx * v_omy2;
+        },
+        9 => {
+            const v_half: VecSF = @splat(0.5);
+            const v_phi0 = v_half * v_xi * (v_xi - v_one);
+            const v_phi1 = v_one - v_xi * v_xi;
+            const v_phi2 = v_half * v_xi * (v_xi + v_one);
+            const v_psi0 = v_half * v_eta * (v_eta - v_one);
+            const v_psi1 = v_one - v_eta * v_eta;
+            const v_psi2 = v_half * v_eta * (v_eta + v_one);
+            v_shape[0] = v_phi0 * v_psi0;
+            v_shape[1] = v_phi2 * v_psi0;
+            v_shape[2] = v_phi2 * v_psi2;
+            v_shape[3] = v_phi0 * v_psi2;
+            v_shape[4] = v_phi1 * v_psi0;
+            v_shape[5] = v_phi2 * v_psi1;
+            v_shape[6] = v_phi1 * v_psi2;
+            v_shape[7] = v_phi0 * v_psi1;
+            v_shape[8] = v_phi1 * v_psi1;
+        },
+        else => @compileError("Unsupped number of nodes"),
+    }
+}
+
 pub fn shapeFuncSIMD(
     comptime N: usize,
     v_xi: VecSF,
