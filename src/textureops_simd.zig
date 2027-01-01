@@ -712,182 +712,171 @@ inline fn sampConvoWide(
                 }
             } else {
                 const y_span = y_max - y_min;
-                if (y_span == 1 and x_span == 0) {
-                    sampConvo2DPatch(
-                        C,
-                        TAP,
-                        0,
-                        1,
-                        T,
-                        tex,
-                        stride_y,
-                        @as(usize, @intCast(start_x_min)),
-                        @as(usize, @intCast(start_y_min)),
-                        x_min,
-                        y_min,
-                        v_tex_x_i,
-                        v_tex_y_i,
-                        v_samp_coeff_x,
-                        v_samp_coeff_y,
-                        &samp_res,
-                    );
-                } else if (y_span == 1 and x_span == 1) {
-                    sampConvo2DPatch(
-                        C,
-                        TAP,
-                        1,
-                        1,
-                        T,
-                        tex,
-                        stride_y,
-                        @as(usize, @intCast(start_x_min)),
-                        @as(usize, @intCast(start_y_min)),
-                        x_min,
-                        y_min,
-                        v_tex_x_i,
-                        v_tex_y_i,
-                        v_samp_coeff_x,
-                        v_samp_coeff_y,
-                        &samp_res,
-                    );
-                } else if (y_span == 1 and x_span == 2) {
-                    sampConvo2DPatch(
-                        C,
-                        TAP,
-                        2,
-                        1,
-                        T,
-                        tex,
-                        stride_y,
-                        @as(usize, @intCast(start_x_min)),
-                        @as(usize, @intCast(start_y_min)),
-                        x_min,
-                        y_min,
-                        v_tex_x_i,
-                        v_tex_y_i,
-                        v_samp_coeff_x,
-                        v_samp_coeff_y,
-                        &samp_res,
-                    );
-                } else if (y_span == 2 and x_span == 0) {
-                    sampConvo2DPatch(
-                        C,
-                        TAP,
-                        0,
-                        2,
-                        T,
-                        tex,
-                        stride_y,
-                        @as(usize, @intCast(start_x_min)),
-                        @as(usize, @intCast(start_y_min)),
-                        x_min,
-                        y_min,
-                        v_tex_x_i,
-                        v_tex_y_i,
-                        v_samp_coeff_x,
-                        v_samp_coeff_y,
-                        &samp_res,
-                    );
-                } else if (y_span == 2 and x_span == 1) {
-                    sampConvo2DPatch(
-                        C,
-                        TAP,
-                        1,
-                        2,
-                        T,
-                        tex,
-                        stride_y,
-                        @as(usize, @intCast(start_x_min)),
-                        @as(usize, @intCast(start_y_min)),
-                        x_min,
-                        y_min,
-                        v_tex_x_i,
-                        v_tex_y_i,
-                        v_samp_coeff_x,
-                        v_samp_coeff_y,
-                        &samp_res,
-                    );
-                } else if (y_span == 2 and x_span == 2) {
-                    sampConvo2DPatch(
-                        C,
-                        TAP,
-                        2,
-                        2,
-                        T,
-                        tex,
-                        stride_y,
-                        @as(usize, @intCast(start_x_min)),
-                        @as(usize, @intCast(start_y_min)),
-                        x_min,
-                        y_min,
-                        v_tex_x_i,
-                        v_tex_y_i,
-                        v_samp_coeff_x,
-                        v_samp_coeff_y,
-                        &samp_res,
-                    );
-                } else if (y_span == 3 and x_span == 0) {
-                    sampConvo2DPatch(
-                        C,
-                        TAP,
-                        0,
-                        3,
-                        T,
-                        tex,
-                        stride_y,
-                        @as(usize, @intCast(start_x_min)),
-                        @as(usize, @intCast(start_y_min)),
-                        x_min,
-                        y_min,
-                        v_tex_x_i,
-                        v_tex_y_i,
-                        v_samp_coeff_x,
-                        v_samp_coeff_y,
-                        &samp_res,
-                    );
-                } else {
-                    const v_tap_off: VecSI = @splat(tap_offset);
-                    const v_start_x = @as(VecSU, @intCast(v_tex_x_i - v_tap_off));
-                    const v_start_y = @as(VecSU, @intCast(v_tex_y_i - v_tap_off));
-                    const v_base_off = v_start_y * @as(VecSU, @splat(stride_y)) +
-                        v_start_x;
-                    const base_off_arr: [S]usize = v_base_off;
-
-                    inline for (0..C) |ch| {
-                        const plane = tex.array.getPlaneSlice(ch);
-                        var v_acc: VecSF = @splat(0.0);
-                        inline for (0..TAP) |jj| {
-                            const row_delta = jj * stride_y;
-                            var tap_rows: [TAP][S]F = undefined;
-                            for (0..S) |ll| {
-                                const off = base_off_arr[ll] + row_delta;
-                                const raw: @Vector(TAP, T) =
-                                    plane[off..][0..TAP].*;
-                                const row_f: [TAP]F =
-                                    texelBlockToFloat(TAP, T, raw);
-                                inline for (0..TAP) |ii| {
-                                    tap_rows[ii][ll] = row_f[ii];
-                                }
-                            }
-                            var v_row_sum: VecSF = @splat(0.0);
-                            inline for (0..TAP) |ii| {
-                                const v_px: VecSF = tap_rows[ii];
-                                v_row_sum = @mulAdd(
-                                    VecSF,
-                                    v_px,
-                                    v_samp_coeff_x[ii],
-                                    v_row_sum,
-                                );
-                            }
-                            v_acc = @mulAdd(
-                                VecSF,
-                                v_row_sum,
-                                v_samp_coeff_y[jj],
-                                v_acc,
-                            );
-                        }
-                        samp_res[ch] = v_acc;
+                if (y_span <= 3 and x_span <= 2) {
+                    const base_x_u = @as(usize, @intCast(start_x_min));
+                    const base_y_u = @as(usize, @intCast(start_y_min));
+                    if (y_span == 1 and x_span == 0) {
+                        sampConvo2DPatch(
+                            C,
+                            TAP,
+                            0,
+                            1,
+                            T,
+                            tex,
+                            stride_y,
+                            base_x_u,
+                            base_y_u,
+                            x_min,
+                            y_min,
+                            v_tex_x_i,
+                            v_tex_y_i,
+                            v_samp_coeff_x,
+                            v_samp_coeff_y,
+                            &samp_res,
+                        );
+                    } else if (y_span == 1 and x_span == 1) {
+                        sampConvo2DPatch(
+                            C,
+                            TAP,
+                            1,
+                            1,
+                            T,
+                            tex,
+                            stride_y,
+                            base_x_u,
+                            base_y_u,
+                            x_min,
+                            y_min,
+                            v_tex_x_i,
+                            v_tex_y_i,
+                            v_samp_coeff_x,
+                            v_samp_coeff_y,
+                            &samp_res,
+                        );
+                    } else if (y_span == 1 and x_span == 2) {
+                        sampConvo2DPatch(
+                            C,
+                            TAP,
+                            2,
+                            1,
+                            T,
+                            tex,
+                            stride_y,
+                            base_x_u,
+                            base_y_u,
+                            x_min,
+                            y_min,
+                            v_tex_x_i,
+                            v_tex_y_i,
+                            v_samp_coeff_x,
+                            v_samp_coeff_y,
+                            &samp_res,
+                        );
+                    } else if (y_span == 2 and x_span == 0) {
+                        sampConvo2DPatch(
+                            C,
+                            TAP,
+                            0,
+                            2,
+                            T,
+                            tex,
+                            stride_y,
+                            base_x_u,
+                            base_y_u,
+                            x_min,
+                            y_min,
+                            v_tex_x_i,
+                            v_tex_y_i,
+                            v_samp_coeff_x,
+                            v_samp_coeff_y,
+                            &samp_res,
+                        );
+                    } else if (y_span == 2 and x_span == 1) {
+                        sampConvo2DPatch(
+                            C,
+                            TAP,
+                            1,
+                            2,
+                            T,
+                            tex,
+                            stride_y,
+                            base_x_u,
+                            base_y_u,
+                            x_min,
+                            y_min,
+                            v_tex_x_i,
+                            v_tex_y_i,
+                            v_samp_coeff_x,
+                            v_samp_coeff_y,
+                            &samp_res,
+                        );
+                    } else if (y_span == 2 and x_span == 2) {
+                        sampConvo2DPatch(
+                            C,
+                            TAP,
+                            2,
+                            2,
+                            T,
+                            tex,
+                            stride_y,
+                            base_x_u,
+                            base_y_u,
+                            x_min,
+                            y_min,
+                            v_tex_x_i,
+                            v_tex_y_i,
+                            v_samp_coeff_x,
+                            v_samp_coeff_y,
+                            &samp_res,
+                        );
+                    } else if (y_span == 3 and x_span == 0) {
+                        sampConvo2DPatch(
+                            C,
+                            TAP,
+                            0,
+                            3,
+                            T,
+                            tex,
+                            stride_y,
+                            base_x_u,
+                            base_y_u,
+                            x_min,
+                            y_min,
+                            v_tex_x_i,
+                            v_tex_y_i,
+                            v_samp_coeff_x,
+                            v_samp_coeff_y,
+                            &samp_res,
+                        );
+                    } else {
+                        sampConvoIrregular(
+                            C,
+                            TAP,
+                            T,
+                            tex,
+                            stride_y,
+                            tap_offset,
+                            v_tex_x_i,
+                            v_tex_y_i,
+                            v_samp_coeff_x,
+                            v_samp_coeff_y,
+                            &samp_res,
+                        );
                     }
+                } else {
+                    sampConvoIrregular(
+                        C,
+                        TAP,
+                        T,
+                        tex,
+                        stride_y,
+                        tap_offset,
+                        v_tex_x_i,
+                        v_tex_y_i,
+                        v_samp_coeff_x,
+                        v_samp_coeff_y,
+                        &samp_res,
+                    );
                 }
             }
         }
@@ -943,7 +932,57 @@ inline fn sampConvoWide(
     return samp_res;
 }
 
-inline fn sampConvo2DPatch(
+noinline fn sampConvoIrregular(
+    comptime C: usize,
+    comptime TAP: usize,
+    comptime T: type,
+    tex: anytype,
+    stride_y: usize,
+    tap_offset: isize,
+    v_tex_x_i: VecSI,
+    v_tex_y_i: VecSI,
+    v_samp_coeff_x: [TAP]VecSF,
+    v_samp_coeff_y: [TAP]VecSF,
+    samp_res: *[C]VecSF,
+) void {
+    const v_tap_off: VecSI = @splat(tap_offset);
+    const v_start_x = @as(VecSU, @intCast(v_tex_x_i - v_tap_off));
+    const v_start_y = @as(VecSU, @intCast(v_tex_y_i - v_tap_off));
+    const v_base_off = v_start_y * @as(VecSU, @splat(stride_y)) + v_start_x;
+    const base_off_arr: [S]usize = v_base_off;
+
+    inline for (0..C) |ch| {
+        const plane = tex.array.getPlaneSlice(ch);
+        var v_acc: VecSF = @splat(0.0);
+        inline for (0..TAP) |jj| {
+            const row_delta = jj * stride_y;
+            var v_row_sum: VecSF = @splat(0.0);
+            inline for (0..TAP) |ii| {
+                var px_arr: [S]F = undefined;
+                for (0..S) |ll| {
+                    const off = base_off_arr[ll] + row_delta + ii;
+                    px_arr[ll] = texelScalToFloat(T, plane[off]);
+                }
+                const v_px: VecSF = px_arr;
+                v_row_sum = @mulAdd(
+                    VecSF,
+                    v_px,
+                    v_samp_coeff_x[ii],
+                    v_row_sum,
+                );
+            }
+            v_acc = @mulAdd(
+                VecSF,
+                v_row_sum,
+                v_samp_coeff_y[jj],
+                v_acc,
+            );
+        }
+        samp_res[ch] = v_acc;
+    }
+}
+
+noinline fn sampConvo2DPatch(
     comptime C: usize,
     comptime TAP: usize,
     comptime X_SPAN: usize,
