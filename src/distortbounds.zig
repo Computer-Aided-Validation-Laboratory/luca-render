@@ -120,18 +120,6 @@ pub fn idealSensorBounds(
 ) !DistortBounds {
     var bounds = DistortBounds.initEmpty();
 
-    if (cam.subpixel_center_map == .full_in_mem) {
-        const centers = cam.ideal_pixel_centers orelse unreachable;
-        const values = centers.slice;
-
-        var ii: usize = 0;
-        while (ii + 1 < values.len) : (ii += 2) {
-            bounds.include(values[ii], values[ii + 1]);
-        }
-
-        if (halo_px == 0) return bounds;
-    }
-
     const halo: F = @floatFromInt(halo_px);
     const width: F = @floatFromInt(cam.pixels_num[0]);
     const height: F = @floatFromInt(cam.pixels_num[1]);

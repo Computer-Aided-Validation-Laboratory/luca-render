@@ -80,6 +80,24 @@ pub const BrownCon = struct {
     pub fn inv(params: Params, x_d: F, y_d: F) !DistortCoords {
         return invFromFordWithJac(DistortCoords, BrownCon, params, x_d, y_d);
     }
+
+    pub fn invWithSeed(
+        params: Params,
+        x_d: F,
+        y_d: F,
+        x_seed: F,
+        y_seed: F,
+    ) !DistortCoords {
+        return invFromFordWithJacSeed(
+            DistortCoords,
+            BrownCon,
+            params,
+            x_d,
+            y_d,
+            x_seed,
+            y_seed,
+        );
+    }
     pub fn invMeasured(params: Params, x_d: F, y_d: F) !DistortInverse {
         return invFromFordWithJac(DistortInverse, BrownCon, params, x_d, y_d);
     }
@@ -138,6 +156,25 @@ pub const BrownConExt = struct {
 
     pub inline fn inv(self: @This(), x_d: F, y_d: F) !DistortCoords {
         return self.invert(DistortCoords, x_d, y_d);
+    }
+
+    pub inline fn invWithSeed(
+        self: @This(),
+        x_d: F,
+        y_d: F,
+        x_seed: F,
+        y_seed: F,
+    ) !DistortCoords {
+        const untilted = try removeTilt(self.tilt, x_d, y_d);
+        return invFromFordWithJacSeed(
+            DistortCoords,
+            BrownConExt,
+            BrownConExt{ .params = self.params },
+            untilted.x,
+            untilted.y,
+            x_seed,
+            y_seed,
+        );
     }
 
     pub fn invMeasured(self: @This(), x_d: F, y_d: F) !DistortInverse {
@@ -364,6 +401,24 @@ pub const PolyMap = struct {
     pub fn inv(self: PolyMap, x_d: F, y_d: F) !DistortCoords {
         return invFromFordWithJac(DistortCoords, PolyMap, self, x_d, y_d);
     }
+
+    pub fn invWithSeed(
+        self: PolyMap,
+        x_d: F,
+        y_d: F,
+        x_seed: F,
+        y_seed: F,
+    ) !DistortCoords {
+        return invFromFordWithJacSeed(
+            DistortCoords,
+            PolyMap,
+            self,
+            x_d,
+            y_d,
+            x_seed,
+            y_seed,
+        );
+    }
 };
 
 fn polyValue(comptime T: type, value: F) T {
@@ -451,6 +506,23 @@ pub const BrownConPoly = struct {
         const poly_inv = try self.poly.inv(x_d, y_d);
         return try BrownCon.inv(self.brown_con, poly_inv.x, poly_inv.y);
     }
+
+    pub fn invWithSeed(
+        self: BrownConPoly,
+        x_d: F,
+        y_d: F,
+        x_seed: F,
+        y_seed: F,
+    ) !DistortCoords {
+        const poly_inv = try self.poly.inv(x_d, y_d);
+        return try BrownCon.invWithSeed(
+            self.brown_con,
+            poly_inv.x,
+            poly_inv.y,
+            x_seed,
+            y_seed,
+        );
+    }
 };
 
 /// Coefficients for extended Brown–Conrady distortion followed by a polynomial map.
@@ -493,6 +565,22 @@ pub const BrownConExtPoly = struct {
     ) !DistortCoords {
         const poly_inv = try self.poly.inv(x_d, y_d);
         return try self.brown_con_ext.inv(poly_inv.x, poly_inv.y);
+    }
+
+    pub fn invWithSeed(
+        self: BrownConExtPoly,
+        x_d: F,
+        y_d: F,
+        x_seed: F,
+        y_seed: F,
+    ) !DistortCoords {
+        const poly_inv = try self.poly.inv(x_d, y_d);
+        return try self.brown_con_ext.invWithSeed(
+            poly_inv.x,
+            poly_inv.y,
+            x_seed,
+            y_seed,
+        );
     }
 };
 
@@ -716,9 +804,33 @@ fn invFromFordWithJac(
     x_d: F,
     y_d: F,
 ) !Result {
-    if (!std.math.isFinite(x_d) or !std.math.isFinite(y_d)) return error.NonFiniteDistort;
-    var x = x_d;
-    var y = y_d;
+    return invFromFordWithJacSeed(
+        Result,
+        Evaluator,
+        params,
+        x_d,
+        y_d,
+        x_d,
+        y_d,
+    );
+}
+
+fn invFromFordWithJacSeed(
+    comptime Result: type,
+    comptime Evaluator: type,
+    params: anytype,
+    x_d: F,
+    y_d: F,
+    x_seed: F,
+    y_seed: F,
+) !Result {
+    if (!std.math.isFinite(x_d) or !std.math.isFinite(y_d) or
+        !std.math.isFinite(x_seed) or !std.math.isFinite(y_seed))
+    {
+        return error.NonFiniteDistort;
+    }
+    var x = x_seed;
+    var y = y_seed;
     // Check the residual after the final permitted Newton step as well.
     for (0..cfg.distort_newton_iter_max + 1) |iteration| {
         const fwd = Evaluator.fordWithJac(params, x, y);
@@ -727,7 +839,10 @@ fn invFromFordWithJac(
         if (!std.math.isFinite(f0) or !std.math.isFinite(f1)) return error.NonFiniteDistort;
         if (@max(@abs(f0), @abs(f1)) < tol.distort.resid) {
             const coords: DistortCoords = .{ .x = x, .y = y };
-            return if (Result == DistortInverse) .{ .coords = coords, .iterations = iteration } else coords;
+            return if (Result == DistortInverse)
+                .{ .coords = coords, .iterations = iteration }
+            else
+                coords;
         }
         if (iteration == cfg.distort_newton_iter_max) break;
         for (fwd.jac.mat) |row| {
@@ -735,7 +850,9 @@ fn invFromFordWithJac(
                 if (!std.math.isFinite(value)) return error.NonFiniteDistort;
             }
         }
-        if (!std.math.isFinite(lagomath.Mat22Ops.det(F, fwd.jac))) return error.NonFiniteDistort;
+        if (!std.math.isFinite(lagomath.Mat22Ops.det(F, fwd.jac))) {
+            return error.NonFiniteDistort;
+        }
         const delta = solveMat22Checked(
             fwd.jac,
             buildconfig.Vec2F.initSlice(&.{ -f0, -f1 }),

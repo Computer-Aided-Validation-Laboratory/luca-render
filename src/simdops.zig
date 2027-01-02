@@ -32,6 +32,10 @@ pub inline fn storeMaskedVecSF(
     v_mask_active: VecSB,
     v_vals: VecSF,
 ) void {
+    if (@reduce(.And, v_mask_active)) {
+        storeVecSF(subpx_vals, start_u, v_vals);
+        return;
+    }
     const v_old_vals = loadVecSF(subpx_vals, start_u);
     const v_new_vals = @select(F, v_mask_active, v_vals, v_old_vals);
     storeVecSF(subpx_vals, start_u, v_new_vals);

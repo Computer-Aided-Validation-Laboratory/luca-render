@@ -277,13 +277,38 @@ pub fn invDistortSIMD(
     v_y_d: VecSF,
     v_lane_active_init: VecSB,
 ) !DistortCoordsSIMD {
+    return invDistortWithSeedSIMD(
+        DistortType,
+        distort,
+        v_x_d,
+        v_y_d,
+        v_x_d,
+        v_y_d,
+        v_lane_active_init,
+    );
+}
+
+pub fn invDistortWithSeedSIMD(
+    comptime DistortType: type,
+    distort: DistortType,
+    v_x_d: VecSF,
+    v_y_d: VecSF,
+    v_x_seed: VecSF,
+    v_y_seed: VecSF,
+    v_lane_active_init: VecSB,
+) !DistortCoordsSIMD {
     const v_resid_tol: VecSF = @splat(tol.distort.resid);
     const v_det_tol: VecSF = @splat(tol.distort.det);
 
     if (@reduce(.Or, v_lane_active_init &
-        (!isFiniteSIMD(v_x_d) | !isFiniteSIMD(v_y_d)))) return error.NonFiniteDistort;
-    var v_x = v_x_d;
-    var v_y = v_y_d;
+        (!isFiniteSIMD(v_x_d) | !isFiniteSIMD(v_y_d) |
+            !isFiniteSIMD(v_x_seed) | !isFiniteSIMD(v_y_seed))))
+    {
+        return error.NonFiniteDistort;
+    }
+
+    var v_x = v_x_seed;
+    var v_y = v_y_seed;
     var v_active = v_lane_active_init;
 
     for (0..cfg.distort_newton_iter_max + 1) |iteration| {
@@ -300,22 +325,31 @@ pub fn invDistortSIMD(
         const f0 = fwd.coords.x - v_x_d;
         const f1 = fwd.coords.y - v_y_d;
 
-        if (@reduce(.Or, v_active & (!isFiniteSIMD(f0) | !isFiniteSIMD(f1))))
-            return error.NonFiniteDistort;
         const v_met_resid = (@abs(f0) < v_resid_tol) & (@abs(f1) < v_resid_tol);
         v_active = v_active & !v_met_resid;
         if (!@reduce(.Or, v_active)) {
             return .{ .x = v_x, .y = v_y };
         }
 
-        if (iteration == cfg.distort_newton_iter_max) break;
-        const finite_jac = isFiniteSIMD(fwd.jac.xx) & isFiniteSIMD(fwd.jac.xy) &
-            isFiniteSIMD(fwd.jac.yx) & isFiniteSIMD(fwd.jac.yy);
-        if (@reduce(.Or, v_active & !finite_jac)) return error.NonFiniteDistort;
+        if (iteration == cfg.distort_newton_iter_max) {
+            if (@reduce(.Or, v_active & (!isFiniteSIMD(f0) | !isFiniteSIMD(f1) |
+                !isFiniteSIMD(v_x) | !isFiniteSIMD(v_y))))
+            {
+                return error.NonFiniteDistort;
+            }
+            break;
+        }
+
         const v_det = fwd.jac.xx * fwd.jac.yy - fwd.jac.xy * fwd.jac.yx;
-        if (@reduce(.Or, v_active & !isFiniteSIMD(v_det))) return error.NonFiniteDistort;
-        const v_bad_det = @abs(v_det) < v_det_tol;
-        if (@reduce(.Or, v_active & v_bad_det)) {
+        const v_good_det = @abs(v_det) >= v_det_tol;
+        if (@reduce(.Or, v_active & !v_good_det)) {
+            const finite_state = isFiniteSIMD(f0) & isFiniteSIMD(f1) &
+                isFiniteSIMD(fwd.jac.xx) & isFiniteSIMD(fwd.jac.xy) &
+                isFiniteSIMD(fwd.jac.yx) & isFiniteSIMD(fwd.jac.yy) &
+                isFiniteSIMD(v_det);
+            if (@reduce(.Or, v_active & !finite_state)) {
+                return error.NonFiniteDistort;
+            }
             return error.SingularJac;
         }
 
@@ -325,17 +359,18 @@ pub fn invDistortSIMD(
             v_det,
             @as(VecSF, @splat(1.0)),
         );
-        const v_delta_x = (-f0 * fwd.jac.yy + fwd.jac.xy * f1) / v_safe_det;
-        const v_delta_y = (fwd.jac.yx * f0 - fwd.jac.xx * f1) / v_safe_det;
+        const v_inv_det = @as(VecSF, @splat(1.0)) / v_safe_det;
+        const v_delta_x = (-f0 * fwd.jac.yy + fwd.jac.xy * f1) * v_inv_det;
+        const v_delta_y = (fwd.jac.yx * f0 - fwd.jac.xx * f1) * v_inv_det;
 
         v_x += @select(F, v_active, v_delta_x, @as(VecSF, @splat(0.0)));
         v_y += @select(F, v_active, v_delta_y, @as(VecSF, @splat(0.0)));
-
-        if (@reduce(.Or, v_active & (!isFiniteSIMD(v_x) | !isFiniteSIMD(v_y))))
-            return error.NonFiniteDistort;
     }
 
     if (@reduce(.Or, v_active)) {
+        if (@reduce(.Or, v_active & (!isFiniteSIMD(v_x) | !isFiniteSIMD(v_y)))) {
+            return error.NonFiniteDistort;
+        }
         return error.DistortInvFailed;
     }
     return .{ .x = v_x, .y = v_y };
@@ -368,13 +403,36 @@ fn invPolySIMD(
     v_y_d: VecSF,
     v_lane_active_init: VecSB,
 ) !DistortCoordsSIMD {
+    return invPolyWithSeedSIMD(
+        poly,
+        v_x_d,
+        v_y_d,
+        v_x_d,
+        v_y_d,
+        v_lane_active_init,
+    );
+}
+
+fn invPolyWithSeedSIMD(
+    poly: cameramodels_common.PolyMap,
+    v_x_d: VecSF,
+    v_y_d: VecSF,
+    v_x_seed: VecSF,
+    v_y_seed: VecSF,
+    v_lane_active_init: VecSB,
+) !DistortCoordsSIMD {
     const v_resid_tol: VecSF = @splat(tol.distort.resid);
     const v_det_tol: VecSF = @splat(tol.distort.det);
 
     if (@reduce(.Or, v_lane_active_init &
-        (!isFiniteSIMD(v_x_d) | !isFiniteSIMD(v_y_d)))) return error.NonFiniteDistort;
-    var v_x = v_x_d;
-    var v_y = v_y_d;
+        (!isFiniteSIMD(v_x_d) | !isFiniteSIMD(v_y_d) |
+            !isFiniteSIMD(v_x_seed) | !isFiniteSIMD(v_y_seed))))
+    {
+        return error.NonFiniteDistort;
+    }
+
+    var v_x = v_x_seed;
+    var v_y = v_y_seed;
     var v_active = v_lane_active_init;
 
     for (0..cfg.distort_newton_iter_max + 1) |iteration| {
@@ -386,22 +444,31 @@ fn invPolySIMD(
         const f0 = fwd.coords.x - v_x_d;
         const f1 = fwd.coords.y - v_y_d;
 
-        if (@reduce(.Or, v_active & (!isFiniteSIMD(f0) | !isFiniteSIMD(f1))))
-            return error.NonFiniteDistort;
         const v_met_resid = (@abs(f0) < v_resid_tol) & (@abs(f1) < v_resid_tol);
         v_active = v_active & !v_met_resid;
         if (!@reduce(.Or, v_active)) {
             return .{ .x = v_x, .y = v_y };
         }
 
-        if (iteration == cfg.distort_newton_iter_max) break;
-        const finite_jac = isFiniteSIMD(fwd.jac.xx) & isFiniteSIMD(fwd.jac.xy) &
-            isFiniteSIMD(fwd.jac.yx) & isFiniteSIMD(fwd.jac.yy);
-        if (@reduce(.Or, v_active & !finite_jac)) return error.NonFiniteDistort;
+        if (iteration == cfg.distort_newton_iter_max) {
+            if (@reduce(.Or, v_active & (!isFiniteSIMD(f0) | !isFiniteSIMD(f1) |
+                !isFiniteSIMD(v_x) | !isFiniteSIMD(v_y))))
+            {
+                return error.NonFiniteDistort;
+            }
+            break;
+        }
+
         const v_det = fwd.jac.xx * fwd.jac.yy - fwd.jac.xy * fwd.jac.yx;
-        if (@reduce(.Or, v_active & !isFiniteSIMD(v_det))) return error.NonFiniteDistort;
-        const v_bad_det = @abs(v_det) < v_det_tol;
-        if (@reduce(.Or, v_active & v_bad_det)) {
+        const v_good_det = @abs(v_det) >= v_det_tol;
+        if (@reduce(.Or, v_active & !v_good_det)) {
+            const finite_state = isFiniteSIMD(f0) & isFiniteSIMD(f1) &
+                isFiniteSIMD(fwd.jac.xx) & isFiniteSIMD(fwd.jac.xy) &
+                isFiniteSIMD(fwd.jac.yx) & isFiniteSIMD(fwd.jac.yy) &
+                isFiniteSIMD(v_det);
+            if (@reduce(.Or, v_active & !finite_state)) {
+                return error.NonFiniteDistort;
+            }
             return error.SingularJac;
         }
 
@@ -411,17 +478,18 @@ fn invPolySIMD(
             v_det,
             @as(VecSF, @splat(1.0)),
         );
-        const v_delta_x = (-f0 * fwd.jac.yy + fwd.jac.xy * f1) / v_safe_det;
-        const v_delta_y = (fwd.jac.yx * f0 - fwd.jac.xx * f1) / v_safe_det;
+        const v_inv_det = @as(VecSF, @splat(1.0)) / v_safe_det;
+        const v_delta_x = (-f0 * fwd.jac.yy + fwd.jac.xy * f1) * v_inv_det;
+        const v_delta_y = (fwd.jac.yx * f0 - fwd.jac.xx * f1) * v_inv_det;
 
         v_x += @select(F, v_active, v_delta_x, @as(VecSF, @splat(0.0)));
         v_y += @select(F, v_active, v_delta_y, @as(VecSF, @splat(0.0)));
-
-        if (@reduce(.Or, v_active & (!isFiniteSIMD(v_x) | !isFiniteSIMD(v_y))))
-            return error.NonFiniteDistort;
     }
 
     if (@reduce(.Or, v_active)) {
+        if (@reduce(.Or, v_active & (!isFiniteSIMD(v_x) | !isFiniteSIMD(v_y)))) {
+            return error.NonFiniteDistort;
+        }
         return error.DistortInvFailed;
     }
     return .{ .x = v_x, .y = v_y };
@@ -518,6 +586,28 @@ fn invBrownConExtSIMD(
     );
 }
 
+fn invBrownConExtWithSeedSIMD(
+    distort: cameramodels_common.BrownConExt,
+    x_d: VecSF,
+    y_d: VecSF,
+    x_seed: VecSF,
+    y_seed: VecSF,
+    lane_active: VecSB,
+) !DistortCoordsSIMD {
+    const untilted = try removeTiltSIMD(distort, x_d, y_d, lane_active);
+    const lens = cameramodels_common.BrownConExt{ .params = distort.params };
+
+    return invDistortWithSeedSIMD(
+        cameramodels_common.BrownConExt,
+        lens,
+        untilted.x,
+        untilted.y,
+        x_seed,
+        y_seed,
+        lane_active,
+    );
+}
+
 pub fn invDistortModelSIMD(
     distort: cameramodels_common.DistortModel,
     v_x_d: VecSF,
@@ -571,6 +661,77 @@ pub fn invDistortModelSIMD(
                 chain.brown_con_ext,
                 poly_inv.x,
                 poly_inv.y,
+                v_lane_active,
+            );
+        },
+    };
+}
+
+pub fn invDistortModelWithSeedSIMD(
+    distort: cameramodels_common.DistortModel,
+    v_x_d: VecSF,
+    v_y_d: VecSF,
+    v_x_seed: VecSF,
+    v_y_seed: VecSF,
+    v_lane_active: VecSB,
+) !DistortCoordsSIMD {
+    return switch (distort) {
+        .none => .{ .x = v_x_d, .y = v_y_d },
+        .brown_con => |bc| invDistortWithSeedSIMD(
+            cameramodels_common.BrownCon.Params,
+            bc,
+            v_x_d,
+            v_y_d,
+            v_x_seed,
+            v_y_seed,
+            v_lane_active,
+        ),
+        .brown_con_ext => |bc_ext| invBrownConExtWithSeedSIMD(
+            bc_ext,
+            v_x_d,
+            v_y_d,
+            v_x_seed,
+            v_y_seed,
+            v_lane_active,
+        ),
+        .poly => |poly| invPolyWithSeedSIMD(
+            poly,
+            v_x_d,
+            v_y_d,
+            v_x_seed,
+            v_y_seed,
+            v_lane_active,
+        ),
+        .brown_con_poly => |chain| blk: {
+            const poly_inv = try invPolySIMD(
+                chain.poly,
+                v_x_d,
+                v_y_d,
+                v_lane_active,
+            );
+            break :blk try invDistortWithSeedSIMD(
+                cameramodels_common.BrownCon.Params,
+                chain.brown_con,
+                poly_inv.x,
+                poly_inv.y,
+                v_x_seed,
+                v_y_seed,
+                v_lane_active,
+            );
+        },
+        .brown_con_ext_poly => |chain| blk: {
+            const poly_inv = try invPolySIMD(
+                chain.poly,
+                v_x_d,
+                v_y_d,
+                v_lane_active,
+            );
+            break :blk try invBrownConExtWithSeedSIMD(
+                chain.brown_con_ext,
+                poly_inv.x,
+                poly_inv.y,
+                v_x_seed,
+                v_y_seed,
                 v_lane_active,
             );
         },
