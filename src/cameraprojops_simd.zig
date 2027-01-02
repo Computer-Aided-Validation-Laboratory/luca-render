@@ -141,6 +141,142 @@ pub fn fillTileIdealCentersPerTile(
     }
 }
 
+pub fn fillTileIdealCentersFullInMem(
+    camera: *const CameraPrepared,
+    scratch_x_px_min: i32,
+    scratch_x_px_max: i32,
+    scratch_y_px_min: i32,
+    scratch_y_px_max: i32,
+    subpx_tile_size: usize,
+    ideal_pixel_centers: []F,
+) !void {
+    if (cameratypes.isNoDistort(camera.distort)) {
+        return fillTileIdealCentersPerTile(
+            camera,
+            scratch_x_px_min,
+            scratch_x_px_max,
+            scratch_y_px_min,
+            scratch_y_px_max,
+            subpx_tile_size,
+            ideal_pixel_centers,
+        );
+    }
+
+    const cache = camera.ideal_center_cache orelse {
+        return fillTileIdealCentersPerTile(
+            camera,
+            scratch_x_px_min,
+            scratch_x_px_max,
+            scratch_y_px_min,
+            scratch_y_px_max,
+            subpx_tile_size,
+            ideal_pixel_centers,
+        );
+    };
+
+    const sub_samp: usize = @intCast(camera.sub_sample);
+    const ideal_x_plane = cameraprojops_common.getIdealXPlaneScratch(ideal_pixel_centers);
+    const ideal_y_plane = cameraprojops_common.getIdealYPlaneScratch(ideal_pixel_centers);
+    const start_x = scratch_x_px_min * @as(i32, @intCast(sub_samp));
+    const start_y = scratch_y_px_min * @as(i32, @intCast(sub_samp));
+    const tile_w_px = scratch_x_px_max - scratch_x_px_min;
+    const tile_h_px = scratch_y_px_max - scratch_y_px_min;
+    const tile_w: usize = @intCast(tile_w_px * @as(i32, @intCast(sub_samp)));
+    const tile_h: usize = @intCast(tile_h_px * @as(i32, @intCast(sub_samp)));
+
+    const halo_i32: i32 = @intCast(cache.halo_offset);
+    const src_x_start: usize = @intCast(start_x + halo_i32);
+    const src_y_start: usize = @intCast(start_y + halo_i32);
+
+    for (0..tile_h) |jj| {
+        const src_off = (src_y_start + jj) * cache.width + src_x_start;
+        const dst_off = jj * subpx_tile_size;
+        @memcpy(
+            ideal_x_plane[dst_off .. dst_off + tile_w],
+            cache.x_plane[src_off .. src_off + tile_w],
+        );
+        @memcpy(
+            ideal_y_plane[dst_off .. dst_off + tile_w],
+            cache.y_plane[src_off .. src_off + tile_w],
+        );
+    }
+}
+
+pub fn fillIdealCenterCacheRows(
+    camera: *CameraPrepared,
+    row_start: usize,
+    row_end: usize,
+) !void {
+    const cache = camera.ideal_center_cache orelse return;
+    const focal_px = camera.calcFocalPx();
+    const offsets = camera.calcRasterOffsets();
+    const inv_fx = 1.0 / focal_px.fx;
+    const inv_fy = 1.0 / focal_px.fy;
+    const v_fx: VecSF = @splat(focal_px.fx);
+    const v_fy: VecSF = @splat(focal_px.fy);
+    const v_inv_fx: VecSF = @splat(inv_fx);
+    const v_x_off: VecSF = @splat(offsets.x_off);
+    const v_y_off: VecSF = @splat(offsets.y_off);
+    const halo_i32: i32 = @intCast(cache.halo_offset);
+
+    const step: F = 1.0 / @as(F, @floatFromInt(camera.sub_sample));
+    const off: F = 0.5 / @as(F, @floatFromInt(camera.sub_sample));
+
+    for (row_start..row_end) |jj| {
+        const global_y = @as(i32, @intCast(jj)) - halo_i32;
+        const observed_y = @as(F, @floatFromInt(global_y)) * step + off;
+        const y_dist = (observed_y - offsets.y_off) * inv_fy;
+        const v_y_dist: VecSF = @splat(y_dist);
+        const row_off = jj * cache.width;
+
+        var prev_x: F = 0.0;
+        var prev_y: F = 0.0;
+        var prev_x_d: F = 0.0;
+
+        var ii: usize = 0;
+        while (ii < cache.width) : (ii += S) {
+            const lane_count = @min(S, cache.width - ii);
+            const v_active = calcActiveMask(lane_count);
+            const global_x_start = @as(i32, @intCast(ii)) - halo_i32;
+            const v_observed_x = calcObservedXVec(global_x_start, step, off);
+            const v_x_dist = (v_observed_x - v_x_off) * v_inv_fx;
+
+            const v_seed_x = if (ii > 0)
+                @as(VecSF, @splat(prev_x)) + (v_x_dist - @as(VecSF, @splat(prev_x_d)))
+            else
+                v_x_dist;
+            const v_seed_y = if (ii > 0)
+                @as(VecSF, @splat(prev_y))
+            else
+                v_y_dist;
+
+            const solved = try cameramodels.invDistortModelWithSeedSIMD(
+                camera.distort,
+                v_x_dist,
+                v_y_dist,
+                v_seed_x,
+                v_seed_y,
+                v_active,
+            );
+            const x_arr: [S]F = solved.x;
+            const y_arr: [S]F = solved.y;
+            const xd_arr: [S]F = v_x_dist;
+            prev_x = x_arr[lane_count - 1];
+            prev_y = y_arr[lane_count - 1];
+            prev_x_d = xd_arr[lane_count - 1];
+
+            storeIdealPairs(
+                cache.x_plane,
+                cache.y_plane,
+                row_off + ii,
+                lane_count,
+                solved.x * v_fx + v_x_off,
+                solved.y * v_fy + v_y_off,
+            );
+        }
+    }
+}
+
 pub fn calcPinholeRasterPoint(
     camera: *const CameraPrepared,
     observed_x_px: F,

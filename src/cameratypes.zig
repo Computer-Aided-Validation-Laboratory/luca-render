@@ -15,6 +15,7 @@ const F = buildconfig.F;
 const cameramodels = @import("cameramodels.zig");
 const distortbounds = @import("distortbounds.zig");
 const imageio = @import("imageio.zig");
+const parachunkexec = @import("parachunkexec.zig");
 
 /// Camera geometry, sampling, optics, and output options for rendering.
 pub const CameraInput = struct {
@@ -75,6 +76,22 @@ pub const SubPixelCenterMap = enum {
     per_tile,
 };
 
+pub const IdealCenterCache = struct {
+    /// SoA X plane indexed as `[row * width + col]` in raster pixels.
+    x_plane: []F,
+    /// SoA Y plane indexed as `[row * width + col]` in raster pixels.
+    y_plane: []F,
+    width: usize,
+    height: usize,
+    /// Margin on each side in subpixels (`halo_px * sub_sample`).
+    halo_offset: usize,
+
+    pub fn deinit(self: IdealCenterCache, allocator: std.mem.Allocator) void {
+        allocator.free(self.x_plane);
+        allocator.free(self.y_plane);
+    }
+};
+
 /// Field-of-view size and per-axis pixel/length conversion at a reference plane.
 /// The two-element quantities are ordered horizontal, then vertical.
 pub const FOVScaling = struct {
@@ -121,10 +138,9 @@ pub fn CameraPreparedType(comptime CameraBackend: type) type {
         psf: cameramodels.PointSpreadFunc,
         prep_psf: cameramodels.PreparedPSF,
         coord_sys: CameraCoordSys,
-        /// Undistorted centers in raster pixels, indexed
-        /// `[subpixel_row][subpixel_column][2]` with `x` then `y`.
-        /// Null in `.per_tile` mode.
-        ideal_pixel_centers: ?lagomath.NDArray(F),
+        /// Cached undistorted centres in SoA planes (with PSF halo margin).
+        /// Null for pinhole cameras and in `.per_tile` mode.
+        ideal_center_cache: ?IdealCenterCache = null,
         subpixel_center_map: SubPixelCenterMap,
         render_format: shadertypes.RenderFormat = .mono,
         output_files: []const imageio.ImageSaveOpts = &.{
@@ -134,6 +150,24 @@ pub fn CameraPreparedType(comptime CameraBackend: type) type {
 
         pub fn init(
             allocator: std.mem.Allocator,
+            input: CameraInput,
+        ) !Self {
+            return initImpl(allocator, null, 1, input);
+        }
+
+        pub fn initParallel(
+            allocator: std.mem.Allocator,
+            io: std.Io,
+            workers_num: u16,
+            input: CameraInput,
+        ) !Self {
+            return initImpl(allocator, io, workers_num, input);
+        }
+
+        fn initImpl(
+            allocator: std.mem.Allocator,
+            maybe_io: ?std.Io,
+            workers_num: u16,
             input: CameraInput,
         ) !Self {
             const principal_point_px = input.calcPrincipalPoint();
@@ -165,22 +199,39 @@ pub fn CameraPreparedType(comptime CameraBackend: type) type {
             cam_to_world_mat.insertSubMat(0, 0, 3, 3, rot_matrix);
 
             const world_to_cam_mat = lagomath.Mat44Ops.inv(F, cam_to_world_mat);
+            const prep_psf = try cameramodels.PreparedPSF.init(
+                allocator,
+                input.psf,
+                actual_sub_sample,
+            );
+            errdefer {
+                var psf_tmp = prep_psf;
+                psf_tmp.deinit(allocator);
+            }
 
-            const ideal_pixel_centers: ?lagomath.NDArray(F) = switch (subpixel_center_map) {
-                .full_in_mem => blk: {
-                    const sub_samp_u: usize = @intCast(actual_sub_sample);
-                    const dims = [_]usize{
-                        input.pixels_num[1] * sub_samp_u,
-                        input.pixels_num[0] * sub_samp_u,
-                        2,
-                    };
-                    break :blk try lagomath.NDArray(F).initFlat(
-                        allocator,
-                        dims[0..],
-                    );
-                },
+            const ideal_center_cache: ?IdealCenterCache = if (isNoDistort(distort))
+                null
+            else switch (subpixel_center_map) {
                 .per_tile => null,
+                .full_in_mem => blk: {
+                    const halo_px: usize = @intCast(prep_psf.halo_px);
+                    const sub_samp_u: usize = @intCast(actual_sub_sample);
+                    const full_w = (@as(usize, input.pixels_num[0]) + 2 * halo_px) * sub_samp_u;
+                    const full_h = (@as(usize, input.pixels_num[1]) + 2 * halo_px) * sub_samp_u;
+                    const total = full_w * full_h;
+                    const x_plane = try allocator.alloc(F, total);
+                    errdefer allocator.free(x_plane);
+                    const y_plane = try allocator.alloc(F, total);
+                    break :blk .{
+                        .x_plane = x_plane,
+                        .y_plane = y_plane,
+                        .width = full_w,
+                        .height = full_h,
+                        .halo_offset = halo_px * sub_samp_u,
+                    };
+                },
             };
+
             var self = Self{
                 .pixels_num = input.pixels_num,
                 .render_format = input.render_format,
@@ -200,21 +251,20 @@ pub fn CameraPreparedType(comptime CameraBackend: type) type {
                 .world_to_cam_mat = world_to_cam_mat,
                 .distort = distort,
                 .psf = input.psf,
-                .prep_psf = try cameramodels.PreparedPSF.init(
-                    allocator,
-                    input.psf,
-                    actual_sub_sample,
-                ),
+                .prep_psf = prep_psf,
                 .coord_sys = input.coord_sys,
-                .ideal_pixel_centers = ideal_pixel_centers,
+                .ideal_center_cache = ideal_center_cache,
                 .subpixel_center_map = subpixel_center_map,
                 .ideal_sensor_bounds = null,
             };
-            errdefer self.deinit(allocator);
+            errdefer {
+                if (self.ideal_center_cache) |cache| {
+                    cache.deinit(allocator);
+                }
+            }
 
-            switch (subpixel_center_map) {
-                .full_in_mem => try self.initFullIdealPixelCenters(),
-                .per_tile => {},
+            if (self.ideal_center_cache) |cache| {
+                try self.populateIdealCenterCache(maybe_io, workers_num, cache.height);
             }
 
             self.ideal_sensor_bounds = if (isNoDistort(self.distort))
@@ -231,9 +281,8 @@ pub fn CameraPreparedType(comptime CameraBackend: type) type {
         ) void {
             var prep_psf = self.prep_psf;
             prep_psf.deinit(allocator);
-            if (self.ideal_pixel_centers) |centers| {
-                allocator.free(centers.slice);
-                centers.deinit(allocator);
+            if (self.ideal_center_cache) |cache| {
+                cache.deinit(allocator);
             }
         }
 
@@ -285,34 +334,78 @@ pub fn CameraPreparedType(comptime CameraBackend: type) type {
             );
         }
 
-        fn initFullIdealPixelCenters(self: *Self) !void {
-            const sub_samp_u: usize = @intCast(self.sub_sample);
-            const sub_samp_f = @as(F, @floatFromInt(self.sub_sample));
-            const subpx_step = 1.0 / sub_samp_f;
-            const subpx_off = 0.5 / sub_samp_f;
+        pub inline fn fillTileIdealCentersFullInMem(
+            self: *const Self,
+            scratch_x_px_min: i32,
+            scratch_x_px_max: i32,
+            scratch_y_px_min: i32,
+            scratch_y_px_max: i32,
+            subpx_tile_size: usize,
+            ideal_pixel_centers: []F,
+        ) !void {
+            return CameraBackend.fillTileIdealCentersFullInMem(
+                self,
+                scratch_x_px_min,
+                scratch_x_px_max,
+                scratch_y_px_min,
+                scratch_y_px_max,
+                subpx_tile_size,
+                ideal_pixel_centers,
+            );
+        }
 
-            const centers = self.ideal_pixel_centers orelse return;
-            const slice = centers.slice;
-            const stride_y = centers.strides[0];
-            const stride_x = centers.strides[1];
-
-            for (0..self.pixels_num[1] * sub_samp_u) |jj| {
-                const subpx_y_f = @as(F, @floatFromInt(jj)) *
-                    subpx_step + subpx_off;
-                const row_off = jj * stride_y;
-
-                for (0..self.pixels_num[0] * sub_samp_u) |ii| {
-                    const subpx_x_f = @as(F, @floatFromInt(ii)) *
-                        subpx_step + subpx_off;
-                    const ideal = try self.calcPinholeRasterPoint(
-                        subpx_x_f,
-                        subpx_y_f,
+        fn populateIdealCenterCache(
+            self: *Self,
+            maybe_io: ?std.Io,
+            workers_num: u16,
+            total_rows: usize,
+        ) !void {
+            if (total_rows == 0) {
+                return;
+            }
+            if (maybe_io) |io| {
+                if (workers_num > 1) {
+                    const effective_workers: u16 = @intCast(@min(
+                        @as(usize, workers_num),
+                        total_rows,
+                    ));
+                    const grain_size = (total_rows + effective_workers - 1) /
+                        effective_workers;
+                    var chunk_exec = parachunkexec.ParaChunkExecutor.init(
+                        io,
+                        effective_workers,
                     );
-                    const col_off = ii * stride_x;
-                    slice[row_off + col_off + 0] = ideal[0];
-                    slice[row_off + col_off + 1] = ideal[1];
+                    var job_ctx = PopulateCacheJobCtx{
+                        .camera = self,
+                    };
+                    try chunk_exec.runDynRangeWithWorkerErr(
+                        @ptrCast(&job_ctx),
+                        populateCacheWorkerJob,
+                        total_rows,
+                        grain_size,
+                    );
+                    return;
                 }
             }
+            try CameraBackend.fillIdealCenterCacheRows(self, 0, total_rows);
+        }
+
+        const PopulateCacheJobCtx = struct {
+            camera: *Self,
+        };
+
+        fn populateCacheWorkerJob(
+            ctx_ptr: *anyopaque,
+            _: usize,
+            row_start: usize,
+            row_end: usize,
+        ) anyerror!void {
+            const job_ctx: *PopulateCacheJobCtx = @ptrCast(@alignCast(ctx_ptr));
+            try CameraBackend.fillIdealCenterCacheRows(
+                job_ctx.camera,
+                row_start,
+                row_end,
+            );
         }
 
         pub fn calcFocalPx(self: *const Self) struct { fx: F, fy: F } {

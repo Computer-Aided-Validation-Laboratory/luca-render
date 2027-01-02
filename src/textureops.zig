@@ -20,6 +20,7 @@ pub const sampScal = textureops_common.sampScal;
 pub const sampGrey = textureops_common.sampGrey;
 pub const sampOneLane = textureops_simd.sampOneLane;
 pub const sampWide = textureops_simd.sampWide;
+pub const sampWideMasked = textureops_simd.sampWideMasked;
 pub const sampLanes = textureops_simd.sampLanes;
 pub const sampLanesTri3 = textureops_simd.sampLanesTri3;
 pub const sampleScal = sampScal;

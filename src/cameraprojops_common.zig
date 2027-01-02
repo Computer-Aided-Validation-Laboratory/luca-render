@@ -394,8 +394,9 @@ test "CameraPrepared.distortionNone" {
     const camera = try cameratypes.CameraPreparedType(camera_impl).init(std.testing.allocator, input);
     defer camera.deinit(std.testing.allocator);
 
-    const x_ideal = camera.ideal_pixel_centers.?.get(&[_]usize{ 0, 0, 0 });
-    try std.testing.expectApproxEqAbs(0.5, x_ideal, unit_abs_tol);
+    try std.testing.expect(camera.ideal_center_cache == null);
+    const ideal = try camera.calcPinholeRasterPoint(0.5, 0.5);
+    try std.testing.expectApproxEqAbs(0.5, ideal[0], unit_abs_tol);
 }
 
 test "CameraPrepared.brownConradyExtDistortionApplied" {
@@ -432,8 +433,9 @@ test "CameraPrepared.brownConradyExtDistortionApplied" {
     const y_d = (0.5 - y_off) / fy;
     const solved = try (try cameramodels.BrownConExt.init(distort)).inv(x_d, y_d);
 
-    const x_ideal = camera.ideal_pixel_centers.?.get(&[_]usize{ 0, 0, 0 });
-    const y_ideal = camera.ideal_pixel_centers.?.get(&[_]usize{ 0, 0, 1 });
+    const cache = camera.ideal_center_cache.?;
+    const x_ideal = cache.x_plane[0];
+    const y_ideal = cache.y_plane[0];
     try expectApproxEqRelAbs(
         solved.x * fx + x_off,
         x_ideal,

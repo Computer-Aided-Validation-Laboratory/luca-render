@@ -41,6 +41,7 @@ pub const DistortModel = cameramodels_common.DistortModel;
 pub const DistortParams = cameramodels_common.DistortParams;
 pub const fordDistortModelScal = cameramodels_scalar.fordDistortModel;
 pub const invDistortModelScal = cameramodels_scalar.invDistortModel;
+pub const invDistortModelScalWithSeed = cameramodels_scalar.invDistortModelWithSeed;
 pub const DistortFordJacSIMDResult = cameramodels_simd.DistortFordJacSIMDResult;
 pub const DistortCoordsSIMD = cameramodels_simd.DistortCoordsSIMD;
 pub const BrownConSIMD = cameramodels_simd.BrownConSIMD;
@@ -49,8 +50,10 @@ pub const PolyMapSIMD = cameramodels_simd.PolyMapSIMD;
 pub const fordDistortSIMD = cameramodels_simd.fordDistortSIMD;
 pub const fordDistortWithJacSIMD = cameramodels_simd.fordDistortWithJacSIMD;
 pub const invDistortSIMD = cameramodels_simd.invDistortSIMD;
+pub const invDistortWithSeedSIMD = cameramodels_simd.invDistortWithSeedSIMD;
 pub const fordDistortModelSIMD = cameramodels_simd.fordDistortModelSIMD;
 pub const invDistortModelSIMD = cameramodels_simd.invDistortModelSIMD;
+pub const invDistortModelWithSeedSIMD = cameramodels_simd.invDistortModelWithSeedSIMD;
 
 // --------------------------------------------------------------------------------------
 // Point Spread Func

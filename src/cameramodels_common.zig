@@ -80,6 +80,24 @@ pub const BrownCon = struct {
     pub fn inv(params: Params, x_d: F, y_d: F) !DistortCoords {
         return invFromFordWithJac(DistortCoords, BrownCon, params, x_d, y_d);
     }
+
+    pub fn invWithSeed(
+        params: Params,
+        x_d: F,
+        y_d: F,
+        x_seed: F,
+        y_seed: F,
+    ) !DistortCoords {
+        return invFromFordWithJacSeed(
+            DistortCoords,
+            BrownCon,
+            params,
+            x_d,
+            y_d,
+            x_seed,
+            y_seed,
+        );
+    }
     pub fn invMeasured(params: Params, x_d: F, y_d: F) !DistortInverse {
         return invFromFordWithJac(DistortInverse, BrownCon, params, x_d, y_d);
     }
@@ -138,6 +156,25 @@ pub const BrownConExt = struct {
 
     pub inline fn inv(self: @This(), x_d: F, y_d: F) !DistortCoords {
         return self.invert(DistortCoords, x_d, y_d);
+    }
+
+    pub inline fn invWithSeed(
+        self: @This(),
+        x_d: F,
+        y_d: F,
+        x_seed: F,
+        y_seed: F,
+    ) !DistortCoords {
+        const untilted = try removeTilt(self.tilt, x_d, y_d);
+        return invFromFordWithJacSeed(
+            DistortCoords,
+            BrownConExt,
+            BrownConExt{ .params = self.params },
+            untilted.x,
+            untilted.y,
+            x_seed,
+            y_seed,
+        );
     }
 
     pub fn invMeasured(self: @This(), x_d: F, y_d: F) !DistortInverse {
@@ -364,6 +401,24 @@ pub const PolyMap = struct {
     pub fn inv(self: PolyMap, x_d: F, y_d: F) !DistortCoords {
         return invFromFordWithJac(DistortCoords, PolyMap, self, x_d, y_d);
     }
+
+    pub fn invWithSeed(
+        self: PolyMap,
+        x_d: F,
+        y_d: F,
+        x_seed: F,
+        y_seed: F,
+    ) !DistortCoords {
+        return invFromFordWithJacSeed(
+            DistortCoords,
+            PolyMap,
+            self,
+            x_d,
+            y_d,
+            x_seed,
+            y_seed,
+        );
+    }
 };
 
 fn polyValue(comptime T: type, value: F) T {
@@ -451,6 +506,23 @@ pub const BrownConPoly = struct {
         const poly_inv = try self.poly.inv(x_d, y_d);
         return try BrownCon.inv(self.brown_con, poly_inv.x, poly_inv.y);
     }
+
+    pub fn invWithSeed(
+        self: BrownConPoly,
+        x_d: F,
+        y_d: F,
+        x_seed: F,
+        y_seed: F,
+    ) !DistortCoords {
+        const poly_inv = try self.poly.inv(x_d, y_d);
+        return try BrownCon.invWithSeed(
+            self.brown_con,
+            poly_inv.x,
+            poly_inv.y,
+            x_seed,
+            y_seed,
+        );
+    }
 };
 
 /// Coefficients for extended Brown–Conrady distortion followed by a polynomial map.
@@ -493,6 +565,22 @@ pub const BrownConExtPoly = struct {
     ) !DistortCoords {
         const poly_inv = try self.poly.inv(x_d, y_d);
         return try self.brown_con_ext.inv(poly_inv.x, poly_inv.y);
+    }
+
+    pub fn invWithSeed(
+        self: BrownConExtPoly,
+        x_d: F,
+        y_d: F,
+        x_seed: F,
+        y_seed: F,
+    ) !DistortCoords {
+        const poly_inv = try self.poly.inv(x_d, y_d);
+        return try self.brown_con_ext.invWithSeed(
+            poly_inv.x,
+            poly_inv.y,
+            x_seed,
+            y_seed,
+        );
     }
 };
 
@@ -612,6 +700,11 @@ pub const PreparedPSF = struct {
     weights_x: []F = &.{},
     weights_y: []F = &.{},
     weights_2d: []F = &.{},
+    int_weights_x: []F = &.{},
+    int_weights_y: []F = &.{},
+    int_weights_2d: []F = &.{},
+    int_len_x: usize = 0,
+    int_len_y: usize = 0,
 
     pub fn init(
         allocator: std.mem.Allocator,
@@ -625,6 +718,9 @@ pub const PreparedPSF = struct {
         if (self.weights_x.len > 0) allocator.free(self.weights_x);
         if (self.weights_y.len > 0) allocator.free(self.weights_y);
         if (self.weights_2d.len > 0) allocator.free(self.weights_2d);
+        if (self.int_weights_x.len > 0) allocator.free(self.int_weights_x);
+        if (self.int_weights_y.len > 0) allocator.free(self.int_weights_y);
+        if (self.int_weights_2d.len > 0) allocator.free(self.int_weights_2d);
         self.* = .{};
     }
 
@@ -716,9 +812,33 @@ fn invFromFordWithJac(
     x_d: F,
     y_d: F,
 ) !Result {
-    if (!std.math.isFinite(x_d) or !std.math.isFinite(y_d)) return error.NonFiniteDistort;
-    var x = x_d;
-    var y = y_d;
+    return invFromFordWithJacSeed(
+        Result,
+        Evaluator,
+        params,
+        x_d,
+        y_d,
+        x_d,
+        y_d,
+    );
+}
+
+fn invFromFordWithJacSeed(
+    comptime Result: type,
+    comptime Evaluator: type,
+    params: anytype,
+    x_d: F,
+    y_d: F,
+    x_seed: F,
+    y_seed: F,
+) !Result {
+    if (!std.math.isFinite(x_d) or !std.math.isFinite(y_d) or
+        !std.math.isFinite(x_seed) or !std.math.isFinite(y_seed))
+    {
+        return error.NonFiniteDistort;
+    }
+    var x = x_seed;
+    var y = y_seed;
     // Check the residual after the final permitted Newton step as well.
     for (0..cfg.distort_newton_iter_max + 1) |iteration| {
         const fwd = Evaluator.fordWithJac(params, x, y);
@@ -727,7 +847,10 @@ fn invFromFordWithJac(
         if (!std.math.isFinite(f0) or !std.math.isFinite(f1)) return error.NonFiniteDistort;
         if (@max(@abs(f0), @abs(f1)) < tol.distort.resid) {
             const coords: DistortCoords = .{ .x = x, .y = y };
-            return if (Result == DistortInverse) .{ .coords = coords, .iterations = iteration } else coords;
+            return if (Result == DistortInverse)
+                .{ .coords = coords, .iterations = iteration }
+            else
+                coords;
         }
         if (iteration == cfg.distort_newton_iter_max) break;
         for (fwd.jac.mat) |row| {
@@ -735,7 +858,9 @@ fn invFromFordWithJac(
                 if (!std.math.isFinite(value)) return error.NonFiniteDistort;
             }
         }
-        if (!std.math.isFinite(lagomath.Mat22Ops.det(F, fwd.jac))) return error.NonFiniteDistort;
+        if (!std.math.isFinite(lagomath.Mat22Ops.det(F, fwd.jac))) {
+            return error.NonFiniteDistort;
+        }
         const delta = solveMat22Checked(
             fwd.jac,
             buildconfig.Vec2F.initSlice(&.{ -f0, -f1 }),
@@ -840,6 +965,110 @@ fn buildKernel2D(
     return weights;
 }
 
+fn buildIntegratedKernel1D(
+    allocator: std.mem.Allocator,
+    weights_1d: []const F,
+    sub_sample: u32,
+) ![]F {
+    const sub_samp: usize = @intCast(sub_sample);
+    const out_len = weights_1d.len + sub_samp - 1;
+    const out = try allocator.alloc(F, out_len);
+    @memset(out, 0.0);
+    const inv_s: F = 1.0 / @as(F, @floatFromInt(sub_samp));
+    for (weights_1d, 0..) |weight, kk| {
+        const scaled = weight * inv_s;
+        for (0..sub_samp) |jj| {
+            out[kk + jj] += scaled;
+        }
+    }
+    return out;
+}
+
+fn buildIntegratedKernel2D(
+    allocator: std.mem.Allocator,
+    weights_2d: []const F,
+    len_x: usize,
+    len_y: usize,
+    sub_sample: u32,
+) ![]F {
+    const sub_samp: usize = @intCast(sub_sample);
+    const out_len_x = len_x + sub_samp - 1;
+    const out_len_y = len_y + sub_samp - 1;
+    const out = try allocator.alloc(F, out_len_x * out_len_y);
+    @memset(out, 0.0);
+    const inv_s2: F = 1.0 / @as(F, @floatFromInt(sub_samp * sub_samp));
+    for (0..len_y) |ky| {
+        for (0..len_x) |kx| {
+            const scaled = weights_2d[ky * len_x + kx] * inv_s2;
+            for (0..sub_samp) |jy| {
+                const out_row = (ky + jy) * out_len_x;
+                for (0..sub_samp) |jx| {
+                    out[out_row + kx + jx] += scaled;
+                }
+            }
+        }
+    }
+    return out;
+}
+
+fn initPreparedSeparable(
+    allocator: std.mem.Allocator,
+    halo_px: u16,
+    radius_x_subpx: usize,
+    radius_y_subpx: usize,
+    weights_x: []F,
+    weights_y: []F,
+    sub_sample: u32,
+) !PreparedPSF {
+    const int_weights_x = try buildIntegratedKernel1D(allocator, weights_x, sub_sample);
+    errdefer allocator.free(int_weights_x);
+    const int_weights_y = try buildIntegratedKernel1D(allocator, weights_y, sub_sample);
+    return .{
+        .mode = .separable,
+        .halo_px = halo_px,
+        .halo_subpx = @as(usize, halo_px) * @as(usize, sub_sample),
+        .radius_x_subpx = radius_x_subpx,
+        .radius_y_subpx = radius_y_subpx,
+        .weights_x = weights_x,
+        .weights_y = weights_y,
+        .int_weights_x = int_weights_x,
+        .int_weights_y = int_weights_y,
+        .int_len_x = int_weights_x.len,
+        .int_len_y = int_weights_y.len,
+    };
+}
+
+fn initPreparedNonSeparable(
+    allocator: std.mem.Allocator,
+    halo_px: u16,
+    radius_x_subpx: usize,
+    radius_y_subpx: usize,
+    weights_2d: []F,
+    sub_sample: u32,
+) !PreparedPSF {
+    const len_x = 2 * radius_x_subpx + 1;
+    const len_y = 2 * radius_y_subpx + 1;
+    const int_weights_2d = try buildIntegratedKernel2D(
+        allocator,
+        weights_2d,
+        len_x,
+        len_y,
+        sub_sample,
+    );
+    const sub_samp: usize = @intCast(sub_sample);
+    return .{
+        .mode = .nonseparable,
+        .halo_px = halo_px,
+        .halo_subpx = @as(usize, halo_px) * @as(usize, sub_sample),
+        .radius_x_subpx = radius_x_subpx,
+        .radius_y_subpx = radius_y_subpx,
+        .weights_2d = weights_2d,
+        .int_weights_2d = int_weights_2d,
+        .int_len_x = len_x + sub_samp - 1,
+        .int_len_y = len_y + sub_samp - 1,
+    };
+}
+
 pub fn preparePSF(
     allocator: std.mem.Allocator,
     psf: PointSpreadFunc,
@@ -871,15 +1100,19 @@ pub fn preparePSF(
             const radius_subpx: usize = @intFromFloat(
                 @ceil(box.supp_rad_px * @as(F, @floatFromInt(sub_sample))),
             );
-            return .{
-                .mode = .separable,
-                .halo_px = halo_px,
-                .halo_subpx = @as(usize, halo_px) * @as(usize, sub_sample),
-                .radius_x_subpx = radius_subpx,
-                .radius_y_subpx = radius_subpx,
-                .weights_x = try buildKernel1D(allocator, psf, radius_subpx, sub_sample),
-                .weights_y = try buildKernel1D(allocator, psf, radius_subpx, sub_sample),
-            };
+            const weights_x = try buildKernel1D(allocator, psf, radius_subpx, sub_sample);
+            errdefer allocator.free(weights_x);
+            const weights_y = try buildKernel1D(allocator, psf, radius_subpx, sub_sample);
+            errdefer allocator.free(weights_y);
+            return initPreparedSeparable(
+                allocator,
+                halo_px,
+                radius_subpx,
+                radius_subpx,
+                weights_x,
+                weights_y,
+                sub_sample,
+            );
         },
         .gaussian => |gauss| {
             const default_halo_px: u16 = @intCast(@max(
@@ -891,30 +1124,35 @@ pub fn preparePSF(
                 @ceil(gauss.supp_rad_px * @as(F, @floatFromInt(sub_sample))),
             );
             if (gauss.separable == .yes) {
-                return .{
-                    .mode = .separable,
-                    .halo_px = halo_px,
-                    .halo_subpx = @as(usize, halo_px) * @as(usize, sub_sample),
-                    .radius_x_subpx = radius_subpx,
-                    .radius_y_subpx = radius_subpx,
-                    .weights_x = try buildKernel1D(allocator, psf, radius_subpx, sub_sample),
-                    .weights_y = try buildKernel1D(allocator, psf, radius_subpx, sub_sample),
-                };
-            }
-            return .{
-                .mode = .nonseparable,
-                .halo_px = halo_px,
-                .halo_subpx = @as(usize, halo_px) * @as(usize, sub_sample),
-                .radius_x_subpx = radius_subpx,
-                .radius_y_subpx = radius_subpx,
-                .weights_2d = try buildKernel2D(
+                const weights_x = try buildKernel1D(allocator, psf, radius_subpx, sub_sample);
+                errdefer allocator.free(weights_x);
+                const weights_y = try buildKernel1D(allocator, psf, radius_subpx, sub_sample);
+                return initPreparedSeparable(
                     allocator,
-                    psf,
+                    halo_px,
                     radius_subpx,
                     radius_subpx,
+                    weights_x,
+                    weights_y,
                     sub_sample,
-                ),
-            };
+                );
+            }
+            const weights_2d = try buildKernel2D(
+                allocator,
+                psf,
+                radius_subpx,
+                radius_subpx,
+                sub_sample,
+            );
+            errdefer allocator.free(weights_2d);
+            return initPreparedNonSeparable(
+                allocator,
+                halo_px,
+                radius_subpx,
+                radius_subpx,
+                weights_2d,
+                sub_sample,
+            );
         },
         .anisotropic_gaussian => |gauss| {
             const default_halo_px: u16 = @intCast(@max(
@@ -944,40 +1182,46 @@ pub fn preparePSF(
                         .halo_px_override = halo_px,
                     },
                 };
-                return .{
-                    .mode = .separable,
-                    .halo_px = halo_px,
-                    .halo_subpx = @as(usize, halo_px) * @as(usize, sub_sample),
-                    .radius_x_subpx = radius_subpx,
-                    .radius_y_subpx = radius_subpx,
-                    .weights_x = try buildKernel1D(
-                        allocator,
-                        psf_x,
-                        radius_subpx,
-                        sub_sample,
-                    ),
-                    .weights_y = try buildKernel1D(
-                        allocator,
-                        psf_y,
-                        radius_subpx,
-                        sub_sample,
-                    ),
-                };
-            }
-            return .{
-                .mode = .nonseparable,
-                .halo_px = halo_px,
-                .halo_subpx = @as(usize, halo_px) * @as(usize, sub_sample),
-                .radius_x_subpx = radius_subpx,
-                .radius_y_subpx = radius_subpx,
-                .weights_2d = try buildKernel2D(
+                const weights_x = try buildKernel1D(
                     allocator,
-                    psf,
-                    radius_subpx,
+                    psf_x,
                     radius_subpx,
                     sub_sample,
-                ),
-            };
+                );
+                errdefer allocator.free(weights_x);
+                const weights_y = try buildKernel1D(
+                    allocator,
+                    psf_y,
+                    radius_subpx,
+                    sub_sample,
+                );
+                errdefer allocator.free(weights_y);
+                return initPreparedSeparable(
+                    allocator,
+                    halo_px,
+                    radius_subpx,
+                    radius_subpx,
+                    weights_x,
+                    weights_y,
+                    sub_sample,
+                );
+            }
+            const weights_2d = try buildKernel2D(
+                allocator,
+                psf,
+                radius_subpx,
+                radius_subpx,
+                sub_sample,
+            );
+            errdefer allocator.free(weights_2d);
+            return initPreparedNonSeparable(
+                allocator,
+                halo_px,
+                radius_subpx,
+                radius_subpx,
+                weights_2d,
+                sub_sample,
+            );
         },
     }
 }

@@ -44,3 +44,26 @@ pub fn invDistortModel(
         .brown_con_ext_poly => |chain| try chain.inv(x_d, y_d),
     };
 }
+
+pub fn invDistortModelWithSeed(
+    distort: cameramodels_common.DistortModel,
+    x_d: F,
+    y_d: F,
+    x_seed: F,
+    y_seed: F,
+) !cameramodels_common.DistortCoords {
+    return switch (distort) {
+        .none => .{ .x = x_d, .y = y_d },
+        .brown_con => |params| try cameramodels_common.BrownCon.invWithSeed(
+            params,
+            x_d,
+            y_d,
+            x_seed,
+            y_seed,
+        ),
+        .brown_con_ext => |model| try model.invWithSeed(x_d, y_d, x_seed, y_seed),
+        .poly => |poly| try poly.invWithSeed(x_d, y_d, x_seed, y_seed),
+        .brown_con_poly => |chain| try chain.invWithSeed(x_d, y_d, x_seed, y_seed),
+        .brown_con_ext_poly => |chain| try chain.invWithSeed(x_d, y_d, x_seed, y_seed),
+    };
+}
